@@ -56,6 +56,7 @@ async function migrate(connection) {
     await connection.query(`CREATE TABLE cassis_valuelistelements_migrating (
       objectId CHAR(36) PRIMARY KEY,
       listId CHAR(36) NOT NULL,
+      code VARCHAR(128) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL,
       value VARCHAR(255) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL,
       UNIQUE (listId, value),
       CHECK (CHAR_LENGTH(value) > 0),
@@ -74,6 +75,9 @@ async function migrate(connection) {
 
     await connection.beginTransaction();
     const [oldValues] = await connection.query('SELECT listName, value FROM cassis_valuelists FOR UPDATE');
+    if (oldValues.some((row) => [...row.value].length > 128)) {
+      throw new Error('An existing value exceeds 128 characters and cannot be copied to the new code column');
+    }
     const listNames = new Set(['classification', 'extraClass', 'recordType', 'userRole']);
     for (const row of oldValues) listNames.add(row.listName);
     const listIds = new Map();
@@ -90,16 +94,16 @@ async function migrate(connection) {
     for (const { listName, value } of oldValues) {
       const objectId = randomUUID();
       await insertAudit(connection, objectId, 'cassis_valuelistelement');
-      await connection.execute('INSERT INTO cassis_valuelistelements_migrating (objectId, listId, value) VALUES (?, ?, ?)',
-        [objectId, listIds.get(listName), value]);
+      await connection.execute('INSERT INTO cassis_valuelistelements_migrating (objectId, listId, code, value) VALUES (?, ?, ?, ?)',
+        [objectId, listIds.get(listName), value, value]);
       if (listName === 'userRole') roles.set(value, objectId);
     }
     for (const role of Object.keys(rolePermissions)) {
       if (!roles.has(role)) {
         const objectId = randomUUID();
         await insertAudit(connection, objectId, 'cassis_valuelistelement');
-        await connection.execute('INSERT INTO cassis_valuelistelements_migrating (objectId, listId, value) VALUES (?, ?, ?)',
-          [objectId, listIds.get('userRole'), role]);
+        await connection.execute('INSERT INTO cassis_valuelistelements_migrating (objectId, listId, code, value) VALUES (?, ?, ?, ?)',
+          [objectId, listIds.get('userRole'), role, role]);
         roles.set(role, objectId);
       }
     }

@@ -6,10 +6,11 @@ const fs = require('node:fs/promises');
 const path = require('node:path');
 const { createHash, randomBytes, randomUUID } = require('node:crypto');
 const pool = require('./db');
-const { verifyPassword } = require('./password');
+const { hashPassword, verifyPassword } = require('./password');
+const { listAttributePresentations } = require('./seed-attribute-presentations');
 const { PARENT_RELATION_TYPE, createParentRelation } = require('./parent-relations');
-const { getValueListBindings, validateValueLists, valueListConstraints, valueListElement, listValueListDefinitions } = require('./value-lists');
-const { rolePermissions, permissionsFor, userRoles, createUser, listUsers, updateUser, deleteUser } = require('./roles');
+const { getAttributeDefinitions, getValueListBindings, validateValueLists, valueListConstraints, valueListElement, listValueListDefinitions } = require('./value-lists');
+const { rolePermissions, permissionsFor, webPermissionsFor, roleSupported, userRoles, createUser, createUsersBulk, listUsers, updateUser, deleteUser } = require('./roles');
 
 const app = express();
 const port = Number(process.env.PORT || 3000);
@@ -41,6 +42,12 @@ function text(value, name, maxLength) {
     fail(400, `${name} must be a string of at most ${maxLength} characters`);
   }
   return value;
+}
+
+function fullNameInput(value) {
+  const fullName = text(value, 'fullName', 45).trim();
+  if (!fullName) fail(400, 'fullName must not be empty');
+  return fullName;
 }
 
 function id(value, name = 'objectId') {
@@ -125,7 +132,7 @@ async function saveExtraClass(connection, objectId, values) {
 
 async function cases(objectId) {
   const [rows] = await pool.execute(
-    `SELECT o.*, c.diaryNumber, c.classification, c.classification_ValueList, c.extraclass_ValueList, c.caseSentence
+    `SELECT o.*, c.diaryNumber, c.classification, c.caseSentence
      FROM base_case c JOIN cassis_objects o ON o.objectId = c.objectId
      ${objectId ? 'WHERE c.objectId = ?' : ''} ORDER BY o.created DESC, o.objectId`,
     objectId ? [objectId] : [],
@@ -142,7 +149,7 @@ async function cases(objectId) {
 
 async function records(objectId) {
   const [rows] = await pool.execute(
-    `SELECT o.*, p.sourceId AS caseId, r.name, r.description, r.recordType, r.recordType_ValueList
+    `SELECT o.*, p.sourceId AS caseId, r.name, r.description, r.recordType
      FROM base_record r JOIN cassis_objects o ON o.objectId = r.objectId
      LEFT JOIN cassis_relations p ON p.id = r.objectId AND p.targetId = r.objectId AND p.relationType = ?
      ${objectId ? 'WHERE r.objectId = ?' : ''} ORDER BY o.created DESC, o.objectId`,
@@ -177,33 +184,49 @@ app.post('/api/auth/login', async (request, response) => {
   if (typeof username !== 'string' || typeof password !== 'string' || username.length > 50 || password.length > 1024) {
     fail(400, 'Invalid username or password');
   }
-  const [users] = await pool.execute('SELECT id, username, password_hash FROM cassis_users WHERE username = ?', [username]);
+  const [users] = await pool.execute('SELECT id, username, password_hash, mustChangePassword FROM cassis_users WHERE username = ?', [username]);
   if (!users.length || !await verifyPassword(password, users[0].password_hash)) {
     fail(401, 'Invalid username or password');
   }
-  const roles = await userRoles(pool, users[0].id);
-  if (!roles.length || !permissionsFor(roles).includes('read')) fail(403, 'User has no supported role');
+  const roleObjects = await userRoles(pool, users[0].id);
+  const permissions = await permissionsFor(pool, roleObjects);
+  if (!roleObjects.length || !permissions.includes('read')) fail(403, 'User has no supported role');
   const token = randomBytes(32).toString('hex');
   await pool.execute('INSERT INTO cassis_sessions (token_hash, user_id, expires_at) VALUES (?, ?, DATE_ADD(UTC_TIMESTAMP(), INTERVAL 8 HOUR))',
     [tokenHash(token), users[0].id]);
-  response.json({ token, username: users[0].username, expiresIn: 28800 });
+  response.json({ token, username: users[0].username, expiresIn: 28800, mustChangePassword: Boolean(users[0].mustChangePassword) });
+});
+
+app.post('/api/auth/change-password', async (request, response) => {
+  const match = /^Bearer ([0-9a-f]{64})$/i.exec(request.get('authorization') || '');
+  await authenticate(request, match?.[1]);
+  if (!request.mustChangePassword) fail(400, 'Password change is not required');
+  const password = request.body?.password;
+  if (typeof password !== 'string' || password.length < 8 || password.length > 1024) fail(400, 'Password must be between 8 and 1024 characters');
+  const passwordHash = await hashPassword(password);
+  await pool.execute('UPDATE cassis_users SET password_hash = ?, mustChangePassword = FALSE WHERE id = ?', [passwordHash, request.userId]);
+  await pool.execute('DELETE FROM cassis_sessions WHERE user_id = ? AND token_hash <> ?', [request.userId, tokenHash(request.token)]);
+  response.json({ mustChangePassword: false });
 });
 
 async function authenticate(request, token) {
   if (typeof token !== 'string' || !/^[0-9a-f]{64}$/i.test(token)) fail(401, 'Authentication required');
   const [users] = await pool.execute(
-    `SELECT u.id, u.username FROM cassis_sessions s JOIN cassis_users u ON u.id = s.user_id
+    `SELECT u.id, u.username, u.mustChangePassword FROM cassis_sessions s JOIN cassis_users u ON u.id = s.user_id
      WHERE s.token_hash = ? AND s.expires_at > UTC_TIMESTAMP()`, [tokenHash(token)],
   );
   if (!users.length) fail(401, 'Session expired or invalid');
-  const roles = await userRoles(pool, users[0].id);
-  const permissions = permissionsFor(roles);
+  const roleObjects = await userRoles(pool, users[0].id);
+  const permissions = await permissionsFor(pool, roleObjects);
+  const roles = roleObjects.map((role) => role.objectName);
   if (!roles.length || !permissions.includes('read')) fail(403, 'User has no supported role');
   request.username = users[0].username;
   request.userId = users[0].id;
   request.roles = roles;
+  request.roleObjects = roleObjects;
   request.permissions = permissions;
   request.token = token;
+  request.mustChangePassword = Boolean(users[0].mustChangePassword);
 }
 
 app.post('/api/documents/:id/open', express.urlencoded({ extended: false, limit: '1kb' }), async (request, response, next) => {
@@ -214,6 +237,9 @@ app.post('/api/documents/:id/open', express.urlencoded({ extended: false, limit:
 app.use('/api', async (request, _response, next) => {
   const match = /^Bearer ([0-9a-f]{64})$/i.exec(request.get('authorization') || '');
   await authenticate(request, match?.[1]);
+  if (request.mustChangePassword && !['/me', '/auth/change-password', '/auth/logout'].includes(request.path)) {
+    fail(403, 'Password change required');
+  }
   next();
 });
 
@@ -224,8 +250,10 @@ function authorize(permission) {
   };
 }
 
-app.get('/api/me', (request, response) => {
-  response.json({ username: request.username, roles: request.roles, permissions: request.permissions, supportedUserRoles: Object.keys(rolePermissions) });
+app.get('/api/me', async (request, response) => {
+  response.json({ username: request.username, roles: request.roles, permissions: request.permissions,
+    webPermissions: await webPermissionsFor(pool, request.roleObjects), supportedUserRoles: Object.keys(rolePermissions),
+    mustChangePassword: request.mustChangePassword });
 });
 
 app.post('/api/auth/logout', async (request, response) => {
@@ -233,8 +261,612 @@ app.post('/api/auth/logout', async (request, response) => {
   response.sendStatus(204);
 });
 
+app.get('/api/timetables', authorize('timetable:manage'), async (_request, response) => {
+  const [rows] = await pool.query(
+    'SELECT objectId, object_name, description, owner, fromDate, toDate, isSubtemplate, dataSteward, dataResponsible FROM cassis_timetables',
+  );
+  response.json(rows.map((row) => ({ ...row, isSubtemplate: row.isSubtemplate === null ? null : Boolean(row.isSubtemplate) })));
+});
+
+app.get('/api/timetable-stewards', authorize('timetable:manage'), async (_request, response) => {
+  const [rows] = await pool.execute(
+    `SELECT DISTINCT u.fullName FROM cassis_users u
+     JOIN cassis_relations r ON r.targetId = u.id AND r.relationType = 'hasMember'
+     JOIN cassis_roles cr ON cr.object_id = r.sourceId
+     JOIN cassis_role_permissions rp ON rp.roleId = cr.object_id AND rp.permission = 'user:create'
+     WHERE u.fullName IS NOT NULL AND CHAR_LENGTH(TRIM(u.fullName)) > 0`,
+  );
+  response.json(rows.map((row) => row.fullName).sort((left, right) => left.localeCompare(right, 'sv')));
+});
+
+function groupCreateInput(body) {
+  if (!body || typeof body !== 'object' || Array.isArray(body)) fail(400, 'Expected a JSON object');
+  const name = text(body.name, 'name', 100).trim();
+  if (!name) fail(400, 'name must not be empty');
+  return {
+    name,
+    administratorId: id(body.administratorId, 'administratorId'),
+    description: text(body.description ?? '', 'description', 100000),
+  };
+}
+
+function groupUpdateInput(body) {
+  if (!body || typeof body !== 'object' || Array.isArray(body)
+    || Object.keys(body).some((key) => !['administratorId', 'description'].includes(key))) {
+    fail(400, 'Only administratorId and description can be changed');
+  }
+  return {
+    administratorId: id(body.administratorId, 'administratorId'),
+    description: text(body.description, 'description', 100000),
+  };
+}
+
+async function groupRows(connection, groupId) {
+  const [rows] = await connection.execute(
+    `SELECT g.objectId, g.name, g.administratorId, g.description,
+       u.username AS administratorUsername, u.fullName AS administratorFullName
+     FROM cassis_groups g JOIN cassis_users u ON u.id = g.administratorId
+     ${groupId ? 'WHERE g.objectId = ?' : ''} ORDER BY g.name, g.objectId`,
+    groupId ? [groupId] : [],
+  );
+  return rows;
+}
+
+async function requireGroup(connection, groupId, lock = false) {
+  const [groups] = await connection.execute(
+    `SELECT objectId FROM cassis_groups WHERE objectId = ?${lock ? ' FOR UPDATE' : ''}`,
+    [groupId],
+  );
+  if (!groups.length) fail(404, 'Gruppen finns inte');
+}
+
+async function requireGroupUser(connection, userId, lock = false) {
+  const [users] = await connection.execute(
+    `SELECT id FROM cassis_users WHERE id = ?${lock ? ' FOR UPDATE' : ''}`,
+    [userId],
+  );
+  if (!users.length) fail(404, 'Användaren finns inte');
+}
+
+app.get('/api/groups/users', authorize('group:manage'), async (_request, response) => {
+  const [rows] = await pool.execute('SELECT id, username, fullName FROM cassis_users ORDER BY fullName, username');
+  response.json(rows);
+});
+
+app.get('/api/groups', authorize('group:manage'), async (_request, response) => {
+  response.json(await groupRows(pool));
+});
+
+app.post('/api/groups', authorize('group:manage'), async (request, response) => {
+  const data = groupCreateInput(request.body);
+  const objectId = randomUUID();
+  const group = await transaction(async (connection) => {
+    await requireGroupUser(connection, data.administratorId, true);
+    await insertObject(connection, objectId, 'cassis_groups', request.username);
+    await connection.execute(
+      'INSERT INTO cassis_groups (objectId, name, administratorId, description) VALUES (?, ?, ?, ?)',
+      [objectId, data.name, data.administratorId, data.description],
+    );
+    return (await groupRows(connection, objectId))[0];
+  });
+  response.status(201).json(group);
+});
+
+app.put('/api/groups/:id', authorize('group:manage'), async (request, response) => {
+  const groupId = id(request.params.id, 'group id');
+  const data = groupUpdateInput(request.body);
+  const group = await transaction(async (connection) => {
+    await requireGroup(connection, groupId, true);
+    await requireGroupUser(connection, data.administratorId, true);
+    await connection.execute(
+      'UPDATE cassis_groups SET administratorId = ?, description = ? WHERE objectId = ?',
+      [data.administratorId, data.description, groupId],
+    );
+    await updateAudit(connection, groupId, request.username);
+    return (await groupRows(connection, groupId))[0];
+  });
+  response.json(group);
+});
+
+app.delete('/api/groups/:id', authorize('group:manage'), async (request, response) => {
+  const groupId = id(request.params.id, 'group id');
+  await transaction(async (connection) => {
+    await requireGroup(connection, groupId, true);
+    const [members] = await connection.execute('SELECT userId FROM cassis_group_members WHERE groupId = ? LIMIT 1', [groupId]);
+    const [templates] = await connection.execute('SELECT objectId FROM cassis_field_templates WHERE distributionGroup = ? LIMIT 1', [groupId]);
+    const [fields] = await connection.execute(
+      'SELECT objectId FROM base_field WHERE performerGroup = ? OR distributionGroup = ? LIMIT 1', [groupId, groupId],
+    );
+    if (members.length || templates.length || fields.length) {
+      fail(409, 'Gruppen har medlemmar eller används av befintliga fält och kan inte tas bort');
+    }
+    await connection.execute('DELETE FROM cassis_objects WHERE objectId = ?', [groupId]);
+  });
+  response.sendStatus(204);
+});
+
+app.get('/api/groups/:id/members', authorize('group:manage'), async (request, response) => {
+  const groupId = id(request.params.id, 'group id');
+  await requireGroup(pool, groupId);
+  const [members] = await pool.execute(
+    `SELECT u.id, u.username, u.fullName FROM cassis_group_members gm
+     JOIN cassis_users u ON u.id = gm.userId WHERE gm.groupId = ? ORDER BY u.fullName, u.username`, [groupId],
+  );
+  response.json(members);
+});
+
+app.post('/api/groups/:id/members', authorize('group:manage'), async (request, response) => {
+  const groupId = id(request.params.id, 'group id');
+  if (!request.body || typeof request.body !== 'object' || Array.isArray(request.body)) fail(400, 'Expected a JSON object');
+  const userId = id(request.body.userId, 'userId');
+  try {
+    await transaction(async (connection) => {
+      await requireGroup(connection, groupId, true);
+      await requireGroupUser(connection, userId, true);
+      await connection.execute('INSERT INTO cassis_group_members (groupId, userId) VALUES (?, ?)', [groupId, userId]);
+      await connection.execute(
+        `INSERT INTO cassis_relations (id, sourceId, targetId, objectTypes, relationType)
+         VALUES (?, ?, ?, 'cassis_groups-cassis_users', 'hasMember')`,
+        [randomUUID(), groupId, userId],
+      );
+    });
+  } catch (error) {
+    if (error.code === 'ER_DUP_ENTRY') fail(409, 'Användaren är redan medlem i gruppen');
+    throw error;
+  }
+  const [members] = await pool.execute(
+    'SELECT id, username, fullName FROM cassis_users WHERE id = ?', [userId],
+  );
+  response.status(201).json(members[0]);
+});
+
+app.delete('/api/groups/:id/members/:userId', authorize('group:manage'), async (request, response) => {
+  const groupId = id(request.params.id, 'group id');
+  const userId = id(request.params.userId, 'user id');
+  const result = await transaction(async (connection) => {
+    await requireGroup(connection, groupId, true);
+    await connection.execute(
+      "DELETE FROM cassis_relations WHERE sourceId = ? AND targetId = ? AND relationType = 'hasMember' AND objectTypes = 'cassis_groups-cassis_users'",
+      [groupId, userId],
+    );
+    const [deleted] = await connection.execute(
+      'DELETE FROM cassis_group_members WHERE groupId = ? AND userId = ?', [groupId, userId],
+    );
+    if (!deleted.affectedRows) fail(404, 'Medlemskapet finns inte');
+    return deleted;
+  });
+  response.sendStatus(result.affectedRows ? 204 : 404);
+});
+
+function fieldTemplateInput(body) {
+  if (!body || typeof body !== 'object' || Array.isArray(body)) fail(400, 'Expected a JSON object');
+  const objectName = text(body.object_name, 'object_name', 256).trim();
+  const roleCode = text(body.roleCode, 'roleCode', 128).trim();
+  if (!objectName || !roleCode) fail(400, 'Namn och områdesroll måste anges');
+  if (typeof body.isBlockingDistribution !== 'boolean') fail(400, 'isBlockingDistribution must be a boolean');
+  return {
+    object_name: objectName,
+    description: text(body.description, 'description', 256),
+    processStep: text(body.processStep, 'processStep', 64),
+    isBlockingDistribution: body.isBlockingDistribution,
+    roleCode,
+    distributionGroup: id(body.distributionGroup, 'distributionGroup'),
+  };
+}
+
+async function validateFieldTemplateReferences(connection, data) {
+  const bindings = (await getValueListBindings(connection)).cassis_field_templates;
+  for (const field of ['roleCode', 'processStep']) {
+    const [values] = await connection.execute(
+      `SELECT e.objectId FROM cassis_valuelistelements e JOIN cassis_valuelists l ON l.objectId = e.listId
+       WHERE BINARY l.listName = BINARY ? AND BINARY e.value = BINARY ? LIMIT 1`,
+      [bindings[field], data[field]],
+    );
+    if (!values.length) fail(400, `${field} måste vara ett värde från ${bindings[field]}`);
+  }
+  const [groups] = await connection.execute('SELECT objectId FROM cassis_groups WHERE objectId = ? FOR UPDATE', [data.distributionGroup]);
+  if (!groups.length) fail(400, 'Den valda distributionsgruppen finns inte');
+}
+
+app.get('/api/field-templates', authorize('field-template:manage'), async (_request, response) => {
+  const [rows] = await pool.execute(
+    `SELECT f.objectId, f.object_name, f.description, f.processStep, f.isBlockingDistribution,
+       f.roleCode, f.distributionGroup, g.name AS distributionGroupName
+     FROM cassis_field_templates f LEFT JOIN cassis_groups g ON g.objectId = f.distributionGroup
+     ORDER BY f.object_name, f.objectId`,
+  );
+  response.json(rows.map((row) => ({ ...row, isBlockingDistribution: Boolean(row.isBlockingDistribution) })));
+});
+
+app.post('/api/field-templates', authorize('field-template:manage'), async (request, response) => {
+  const data = fieldTemplateInput(request.body);
+  const objectId = randomUUID();
+  await transaction(async (connection) => {
+    await validateFieldTemplateReferences(connection, data);
+    await insertObject(connection, objectId, 'cassis_field_templates', request.username);
+    await connection.execute(
+      `INSERT INTO cassis_field_templates
+        (objectId, object_name, description, processStep, isBlockingDistribution, roleCode, distributionGroup)
+        VALUES (?, ?, ?, ?, ?, ?, ?)`,
+            [objectId, data.object_name, data.description, data.processStep,
+        data.isBlockingDistribution ? 1 : 0, data.roleCode, data.distributionGroup],
+    );
+  });
+  const [rows] = await pool.execute(
+    `SELECT f.objectId, f.object_name, f.description, f.processStep, f.isBlockingDistribution,
+       f.roleCode, f.distributionGroup, g.name AS distributionGroupName
+     FROM cassis_field_templates f LEFT JOIN cassis_groups g ON g.objectId = f.distributionGroup
+     WHERE f.objectId = ?`, [objectId],
+  );
+  response.status(201).json({ ...rows[0], isBlockingDistribution: Boolean(rows[0].isBlockingDistribution) });
+});
+
+app.put('/api/field-templates/:id', authorize('field-template:manage'), async (request, response) => {
+  const objectId = id(request.params.id, 'field template id');
+  const data = fieldTemplateInput(request.body);
+  await transaction(async (connection) => {
+    await requireObject(connection, objectId, 'cassis_field_templates', true);
+    await validateFieldTemplateReferences(connection, data);
+    await connection.execute(
+      `UPDATE cassis_field_templates SET object_name = ?, description = ?, processStep = ?,
+       isBlockingDistribution = ?, roleCode = ?, distributionGroup = ? WHERE objectId = ?`,
+      [data.object_name, data.description, data.processStep,
+        data.isBlockingDistribution ? 1 : 0, data.roleCode, data.distributionGroup, objectId],
+    );
+    await updateAudit(connection, objectId, request.username);
+  });
+  const [rows] = await pool.execute(
+    `SELECT f.objectId, f.object_name, f.description, f.processStep, f.isBlockingDistribution,
+       f.roleCode, f.distributionGroup, g.name AS distributionGroupName
+     FROM cassis_field_templates f LEFT JOIN cassis_groups g ON g.objectId = f.distributionGroup
+     WHERE f.objectId = ?`, [objectId],
+  );
+  response.json({ ...rows[0], isBlockingDistribution: Boolean(rows[0].isBlockingDistribution) });
+});
+
+app.delete('/api/field-templates/:id', authorize('field-template:manage'), async (request, response) => {
+  const objectId = id(request.params.id, 'field template id');
+  await transaction(async (connection) => {
+    await requireObject(connection, objectId, 'cassis_field_templates', true);
+    const [references] = await connection.execute(
+      'SELECT objectId FROM base_field WHERE templateId = ? LIMIT 1', [objectId],
+    );
+    if (references.length) fail(409, 'Områdesmallen används av befintliga fält och kan inte tas bort');
+    await connection.execute('DELETE FROM cassis_objects WHERE objectId = ?', [objectId]);
+  });
+  response.sendStatus(204);
+});
+
+function dateInput(value, name) {
+  if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) fail(400, `${name} must be a date`);
+  const parsed = new Date(`${value}T00:00:00Z`);
+  if (!Number.isFinite(parsed.getTime()) || parsed.toISOString().slice(0, 10) !== value || value < '1000-01-01') {
+    fail(400, `${name} must be a valid date`);
+  }
+  return value;
+}
+
+function timetableInput(body) {
+  if (!body || typeof body !== 'object' || Array.isArray(body)) fail(400, 'Expected a JSON object');
+  const objectName = text(body.object_name, 'object_name', 128).trim();
+  const description = text(body.description, 'description', 256);
+  const owner = text(body.owner, 'owner', 128).trim();
+  if (typeof body.isSubtemplate !== 'boolean') fail(400, 'isSubtemplate must be a boolean');
+  const isSubtemplate = body.isSubtemplate;
+  const dataSteward = text(body.dataSteward, 'dataSteward', 45);
+  const dataResponsible = text(body.dataResponsible, 'dataResponsible', 45);
+  if (!dataSteward.trim()) fail(400, 'dataSteward must not be empty');
+  if (!objectName || !owner) fail(400, 'Namn och ägare måste anges');
+  const fromDate = dateInput(body.fromDate, 'fromDate');
+  const toDate = body.toDate === undefined || body.toDate === null || body.toDate === ''
+    ? null : dateInput(body.toDate, 'toDate');
+  if (toDate !== null && fromDate > toDate) fail(400, 'Slutdatum måste vara samma som eller senare än startdatum');
+  return { object_name: objectName, description, owner, fromDate, toDate, isSubtemplate, dataSteward, dataResponsible };
+}
+
+async function requireTimetableSteward(connection, dataSteward) {
+  const [stewards] = await connection.execute(
+    `SELECT u.id FROM cassis_users u
+     JOIN cassis_relations r ON r.targetId = u.id AND r.relationType = 'hasMember'
+     JOIN cassis_roles cr ON cr.object_id = r.sourceId
+     JOIN cassis_role_permissions rp ON rp.roleId = cr.object_id AND rp.permission = 'user:create'
+     WHERE BINARY u.fullName = BINARY ?
+     LIMIT 1 FOR UPDATE`,
+    [dataSteward],
+  );
+  if (!stewards.length) fail(400, 'dataSteward måste vara namnet på en administratör');
+}
+
+app.post('/api/timetables', authorize('timetable:manage'), async (request, response) => {
+  const data = timetableInput(request.body);
+  const objectId = randomUUID();
+  await transaction(async (connection) => {
+    await requireTimetableSteward(connection, data.dataSteward);
+    await insertObject(connection, objectId, 'cassis_timetables', request.username);
+    await connection.execute(
+      'INSERT INTO cassis_timetables (objectId, object_name, description, owner, fromDate, toDate, isSubtemplate, dataSteward, dataResponsible) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
+      [objectId, data.object_name, data.description, data.owner, data.fromDate, data.toDate, data.isSubtemplate ? 1 : 0, data.dataSteward, data.dataResponsible],
+    );
+  });
+  response.status(201).json({ objectId, ...data });
+});
+
+app.put('/api/timetables/:id', authorize('timetable:manage'), async (request, response) => {
+  const objectId = id(request.params.id, 'timetable id');
+  const data = timetableInput(request.body);
+  await transaction(async (connection) => {
+    await requireObject(connection, objectId, 'cassis_timetables', true);
+    await requireTimetableSteward(connection, data.dataSteward);
+    await connection.execute(
+      `UPDATE cassis_timetables SET object_name = ?, description = ?, owner = ?, fromDate = ?, toDate = ?,
+       isSubtemplate = ?, dataSteward = ?, dataResponsible = ? WHERE objectId = ?`,
+      [data.object_name, data.description, data.owner, data.fromDate, data.toDate, data.isSubtemplate ? 1 : 0, data.dataSteward, data.dataResponsible, objectId],
+    );
+    await connection.execute('UPDATE cassis_timetableentry_templates SET timeTableName = ? WHERE timetableId = ?', [data.object_name, objectId]);
+    await updateAudit(connection, objectId, request.username);
+  });
+  response.json({ objectId, ...data });
+});
+
+app.delete('/api/timetables/:id', authorize('timetable:manage'), async (request, response) => {
+  const objectId = id(request.params.id, 'timetable id');
+  await transaction(async (connection) => {
+    await requireObject(connection, objectId, 'cassis_timetables', true);
+    const [entries] = await connection.execute(
+      'SELECT objectId FROM cassis_timetableentry_templates WHERE timetableId = ? LIMIT 1', [objectId],
+    );
+    if (entries.length) fail(409, 'Tidtabellen innehåller aktiviteter och kan inte tas bort');
+    await connection.execute('DELETE FROM cassis_objects WHERE objectId = ?', [objectId]);
+  });
+  response.sendStatus(204);
+});
+
+app.get('/api/timetables/:id/entries', authorize('timetable:manage'), async (request, response) => {
+  const timetableId = id(request.params.id, 'timetable id');
+  await requireObject(pool, timetableId, 'cassis_timetables');
+  const [rows] = await pool.execute(
+    `SELECT objectId, objectName, description, owner, fromDate, toDate, externalId, sortOrder,
+      isExternallyControlled, direction, numberOfDays, level, roleCode, externalCategory, subtemplateAnchor,
+       timeTableActivityKeyCode, timetableActivityTypeCode, timetableId, timeTableName
+     FROM cassis_timetableentry_templates WHERE timetableId = ? ORDER BY sortOrder, objectId`, [timetableId],
+  );
+  response.json(rows.map((row) => ({ ...row, isExternallyControlled: Boolean(row.isExternallyControlled) })));
+});
+
+function timetableActivityInput(body) {
+  if (!body || typeof body !== 'object' || Array.isArray(body)) fail(400, 'Expected a JSON object');
+  function integer(value, name, optional = false) {
+    if (optional && (value === null || value === undefined || value === '')) return null;
+    if (!Number.isInteger(value) || value < -2147483648 || value > 2147483647) fail(400, `${name} must be an integer`);
+    return value;
+  }
+  if (typeof body.isExternallyControlled !== 'boolean') fail(400, 'isExternallyControlled must be a boolean');
+  const entry = {
+    objectName: text(body.objectName, 'objectName', 256).trim(),
+    description: text(body.description, 'description', 128),
+    owner: text(body.owner, 'owner', 128).trim(),
+    fromDate: dateInput(body.fromDate, 'fromDate'),
+    toDate: body.toDate === undefined || body.toDate === null || body.toDate === '' ? null : dateInput(body.toDate, 'toDate'),
+    externalId: text(body.externalId, 'externalId', 36),
+    sortOrder: integer(body.sortOrder, 'sortOrder'),
+    isExternallyControlled: body.isExternallyControlled,
+    direction: body.direction === null || body.direction === '' ? null : text(body.direction, 'direction', 128),
+    numberOfDays: integer(body.numberOfDays, 'numberOfDays'),
+    level: integer(body.level, 'level', true),
+    roleCode: text(body.roleCode, 'roleCode', 128),
+    externalCategory: text(body.externalCategory, 'externalCategory', 128),
+    subtemplateAnchor: text(body.subtemplateAnchor, 'subtemplateAnchor', 128),
+    timeTableActivityKeyCode: text(body.timeTableActivityKeyCode, 'timeTableActivityKeyCode', 128),
+    timetableActivityTypeCode: text(body.timetableActivityTypeCode, 'timetableActivityTypeCode', 128),
+  };
+  if (!entry.objectName || !entry.owner) fail(400, 'Namn och ägare måste anges');
+  if (entry.toDate && entry.fromDate > entry.toDate) fail(400, 'Slutdatum måste vara samma som eller senare än startdatum');
+  return entry;
+}
+
+async function validateTimetableActivity(connection, entry, bindings) {
+  for (const field of ['roleCode', 'timeTableActivityKeyCode', 'timetableActivityTypeCode']) {
+    if (field === 'roleCode' && !entry[field]) continue;
+    const [values] = await connection.execute(
+      `SELECT e.objectId FROM cassis_valuelistelements e JOIN cassis_valuelists l ON l.objectId = e.listId
+       WHERE BINARY l.listName = BINARY ? AND BINARY e.code = BINARY ? LIMIT 1`, [bindings[field], entry[field]],
+    );
+    if (!values.length) fail(400, `${field} måste vara en kod från ${bindings[field]}`);
+  }
+  if (entry.externalCategory) {
+    const [values] = await connection.execute(
+      `SELECT e.objectId FROM cassis_valuelistelements e JOIN cassis_valuelists l ON l.objectId = e.listId
+       WHERE BINARY l.listName = BINARY ? AND BINARY e.value = BINARY ? LIMIT 1`,
+      [bindings.externalCategory, entry.externalCategory],
+    );
+    if (!values.length) fail(400, `externalCategory måste vara ett värde från ${bindings.externalCategory}`);
+  }
+  if (entry.subtemplateAnchor) {
+    const anchorId = id(entry.subtemplateAnchor, 'subtemplateAnchor');
+    const [anchors] = await connection.execute('SELECT objectId FROM cassis_timetables WHERE objectId = ? AND isSubtemplate = 1 FOR UPDATE', [anchorId]);
+    if (!anchors.length) fail(400, 'Den valda delmallen finns inte');
+  }
+}
+
+app.post('/api/timetables/:id/entries', authorize('timetable:manage'), async (request, response) => {
+  const timetableId = id(request.params.id, 'timetable id');
+  const entry = timetableActivityInput(request.body);
+  const objectId = randomUUID();
+  let timeTableName;
+  await transaction(async (connection) => {
+    const [parents] = await connection.execute('SELECT object_name FROM cassis_timetables WHERE objectId = ? FOR UPDATE', [timetableId]);
+    if (!parents.length) fail(404, 'Tidtabellen finns inte');
+    timeTableName = parents[0].object_name;
+    const bindings = (await getValueListBindings(connection)).cassis_timetableentry_templates;
+    await validateTimetableActivity(connection, entry, bindings);
+    await insertObject(connection, objectId, 'cassis_timetableentry_templates', request.username);
+    await connection.execute(
+      `INSERT INTO cassis_timetableentry_templates
+       (objectId, objectName, description, owner, fromDate, toDate, externalId, sortOrder, isExternallyControlled,
+        direction, numberOfDays, level, roleCode, externalCategory, subtemplateAnchor, timeTableActivityKeyCode,
+        timetableActivityTypeCode, timetableId, timeTableName) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      [objectId, entry.objectName, entry.description, entry.owner, entry.fromDate, entry.toDate, entry.externalId,
+        entry.sortOrder, entry.isExternallyControlled ? 1 : 0, entry.direction, entry.numberOfDays, entry.level,
+        entry.roleCode, entry.externalCategory, entry.subtemplateAnchor, entry.timeTableActivityKeyCode,
+        entry.timetableActivityTypeCode, timetableId, timeTableName],
+    );
+  });
+  response.status(201).json({ objectId, ...entry, timetableId, timeTableName });
+});
+
+app.put('/api/timetables/:id/entries/:entryId', authorize('timetable:manage'), async (request, response) => {
+  const timetableId = id(request.params.id, 'timetable id');
+  const objectId = id(request.params.entryId, 'activity id');
+  const entry = timetableActivityInput(request.body);
+  let timeTableName;
+  await transaction(async (connection) => {
+    const [parents] = await connection.execute('SELECT object_name FROM cassis_timetables WHERE objectId = ? FOR UPDATE', [timetableId]);
+    if (!parents.length) fail(404, 'Tidtabellen finns inte');
+    const [activities] = await connection.execute(
+      'SELECT objectId FROM cassis_timetableentry_templates WHERE objectId = ? AND timetableId = ? FOR UPDATE',
+      [objectId, timetableId],
+    );
+    if (!activities.length) fail(404, 'Tidtabellsaktiviteten finns inte');
+    timeTableName = parents[0].object_name;
+    const bindings = (await getValueListBindings(connection)).cassis_timetableentry_templates;
+    await validateTimetableActivity(connection, entry, bindings);
+    await connection.execute(
+      `UPDATE cassis_timetableentry_templates SET objectName = ?, description = ?, owner = ?, fromDate = ?, toDate = ?,
+       externalId = ?, sortOrder = ?, isExternallyControlled = ?, direction = ?, numberOfDays = ?, level = ?,
+       roleCode = ?, externalCategory = ?, subtemplateAnchor = ?, timeTableActivityKeyCode = ?,
+       timetableActivityTypeCode = ?, timeTableName = ? WHERE objectId = ? AND timetableId = ?`,
+      [entry.objectName, entry.description, entry.owner, entry.fromDate, entry.toDate, entry.externalId,
+        entry.sortOrder, entry.isExternallyControlled ? 1 : 0, entry.direction, entry.numberOfDays, entry.level,
+        entry.roleCode, entry.externalCategory, entry.subtemplateAnchor, entry.timeTableActivityKeyCode,
+        entry.timetableActivityTypeCode, timeTableName, objectId, timetableId],
+    );
+    await updateAudit(connection, objectId, request.username);
+  });
+  response.json({ objectId, ...entry, timetableId, timeTableName });
+});
+
+app.get('/api/roles', authorize('user:create'), async (_request, response) => {
+  const [roles] = await pool.execute(
+    `SELECT r.object_id AS objectId, r.object_name AS objectName, r.description,
+            r.administratorId, u.username AS administratorUsername, u.fullName AS administratorFullName
+     FROM cassis_roles r LEFT JOIN cassis_users u ON u.id = r.administratorId
+     ORDER BY r.object_name`,
+  );
+  const supported = await Promise.all(roles.map((role) => roleSupported(pool, role.objectId)));
+  response.json(roles.map((role, index) => ({ ...role, supported: supported[index] })));
+});
+
+app.post('/api/roles', authorize('user:create'), async (request, response) => {
+  const objectName = text(request.body?.objectName, 'objectName', 128).trim();
+  const description = text(request.body?.description, 'description', 512);
+  const administratorId = id(request.body?.administratorId, 'administratorId');
+  if (!objectName) fail(400, 'objectName is required');
+  await requireGroupUser(pool, administratorId);
+  const roleId = randomUUID();
+  await pool.execute(
+    `INSERT INTO cassis_objects (objectId, objectType, created, createdBy, lastUpdated, lastUpdatedBy)
+     VALUES (?, 'cassis_roles', UTC_TIMESTAMP(3), ?, UTC_TIMESTAMP(3), ?)`,
+    [roleId, request.username, request.username],
+  );
+  await pool.execute('INSERT INTO cassis_roles (object_id, object_name, description, administratorId) VALUES (?, ?, ?, ?)',
+    [roleId, objectName, description, administratorId]);
+  const [users] = await pool.execute('SELECT username, fullName FROM cassis_users WHERE id = ?', [administratorId]);
+  response.status(201).json({ objectId: roleId, objectName, description, administratorId,
+    administratorUsername: users[0].username, administratorFullName: users[0].fullName,
+    supported: await roleSupported(pool, roleId) });
+});
+
+app.put('/api/roles/:id', authorize('user:create'), async (request, response) => {
+  const roleId = id(request.params.id, 'role id');
+  const [existing] = await pool.execute('SELECT object_name, description, administratorId FROM cassis_roles WHERE object_id = ?', [roleId]);
+  if (!existing.length) fail(404, 'Rollen finns inte');
+  const objectName = request.body?.objectName === undefined
+    ? existing[0].object_name : text(request.body.objectName, 'objectName', 128).trim();
+  const description = request.body?.description === undefined
+    ? existing[0].description : text(request.body.description, 'description', 512);
+  const administratorId = request.body?.administratorId === undefined
+    ? existing[0].administratorId : id(request.body.administratorId, 'administratorId');
+  if (!objectName) fail(400, 'objectName is required');
+  await requireGroupUser(pool, administratorId);
+  await pool.execute('UPDATE cassis_roles SET object_name = ?, description = ?, administratorId = ? WHERE object_id = ?',
+    [objectName, description, administratorId, roleId]);
+  const [users] = await pool.execute('SELECT username, fullName FROM cassis_users WHERE id = ?', [administratorId]);
+  response.json({ objectId: roleId, objectName, description, administratorId,
+    administratorUsername: users[0].username, administratorFullName: users[0].fullName,
+    supported: await roleSupported(pool, roleId) });
+});
+
+app.get('/api/roles/users', authorize('user:create'), async (_request, response) => {
+  const [rows] = await pool.execute('SELECT id, username, fullName FROM cassis_users ORDER BY fullName, username');
+  response.json(rows);
+});
+
+app.get('/api/roles/:id/members', authorize('user:create'), async (request, response) => {
+  const roleId = id(request.params.id, 'role id');
+  const [roles] = await pool.execute('SELECT object_id FROM cassis_roles WHERE object_id = ?', [roleId]);
+  if (!roles.length) fail(404, 'Rollen finns inte');
+  const [members] = await pool.execute(
+    `SELECT u.id, u.username, u.fullName FROM cassis_relations r
+     JOIN cassis_users u ON u.id = r.targetId
+     WHERE r.sourceId = ? AND r.relationType = 'hasMember'
+     ORDER BY u.fullName, u.username`, [roleId],
+  );
+  response.json(members);
+});
+
+app.post('/api/roles/:id/members', authorize('user:create'), async (request, response) => {
+  const roleId = id(request.params.id, 'role id');
+  const userId = id(request.body?.userId, 'userId');
+  try {
+    await transaction(async (connection) => {
+      const [roles] = await connection.execute('SELECT object_id FROM cassis_roles WHERE object_id = ? FOR UPDATE', [roleId]);
+      if (!roles.length) fail(404, 'Rollen finns inte');
+      await requireGroupUser(connection, userId, true);
+      await connection.execute(
+        `INSERT INTO cassis_relations (id, sourceId, targetId, objectTypes, relationType)
+         VALUES (?, ?, ?, 'cassis_roles-cassis_users', 'hasMember')`,
+        [randomUUID(), roleId, userId],
+      );
+    });
+  } catch (error) {
+    if (error.code === 'ER_DUP_ENTRY') fail(409, 'Användaren är redan medlem i rollen');
+    throw error;
+  }
+  const [members] = await pool.execute('SELECT id, username, fullName FROM cassis_users WHERE id = ?', [userId]);
+  response.status(201).json(members[0]);
+});
+
+app.delete('/api/roles/:id/members/:userId', authorize('user:create'), async (request, response) => {
+  const roleId = id(request.params.id, 'role id');
+  const userId = id(request.params.userId, 'user id');
+  const [deleted] = await pool.execute(
+    "DELETE FROM cassis_relations WHERE sourceId = ? AND targetId = ? AND relationType = 'hasMember'",
+    [roleId, userId],
+  );
+  if (!deleted.affectedRows) fail(404, 'Medlemskapet finns inte');
+  response.sendStatus(204);
+});
+
+app.delete('/api/roles/:id', authorize('user:create'), async (request, response) => {
+  const roleId = id(request.params.id, 'role id');
+  await transaction(async (connection) => {
+    const [roles] = await connection.execute('SELECT object_id FROM cassis_roles WHERE object_id = ? FOR UPDATE', [roleId]);
+    if (!roles.length) fail(404, 'Rollen finns inte');
+    const [members] = await connection.execute("SELECT id FROM cassis_relations WHERE sourceId = ? AND relationType = 'hasMember' LIMIT 1 FOR UPDATE", [roleId]);
+    if (members.length) fail(409, 'Rollen har medlemmar och kan inte tas bort');
+    await connection.execute('DELETE FROM cassis_objects WHERE objectId = ?', [roleId]);
+  });
+  response.sendStatus(204);
+});
+
+app.post('/api/users/bulk', authorize('user:create'), async (request, response) => {
+  const users = await createUsersBulk(pool, request.body?.users, request.body?.defaultPassword, request.userId);
+  response.status(201).json(users);
+});
+
 app.post('/api/users', authorize('user:create'), async (request, response) => {
-  const user = await createUser(pool, request.body?.username, request.body?.password, request.body?.roles, request.userId);
+  const user = await createUser(pool, request.body?.username, request.body?.password, [], request.userId,
+    fullNameInput(request.body?.fullName), Boolean(request.body?.mustChangePassword));
   response.status(201).json(user);
 });
 
@@ -244,7 +876,8 @@ app.get('/api/users', authorize('user:create'), async (_request, response) => {
 
 app.put('/api/users/:id', authorize('user:create'), async (request, response) => {
   const user = await updateUser(pool, id(request.params.id, 'user id'), request.body?.username,
-    request.body?.password, request.body?.roles, tokenHash(request.token), request.userId);
+    request.body?.password, request.body?.roles, tokenHash(request.token), request.userId,
+    fullNameInput(request.body?.fullName), request.body?.mustChangePassword);
   response.json(user);
 });
 
@@ -255,7 +888,7 @@ app.delete('/api/users/:id', authorize('user:create'), async (request, response)
 
 app.get('/api/value-lists', async (_request, response) => {
   const [rows] = await pool.execute(
-    `SELECT l.listName, e.value FROM cassis_valuelists l
+    `SELECT l.listName, e.code, e.value FROM cassis_valuelists l
      JOIN cassis_valuelistelements e ON e.listId = l.objectId`,
   );
   rows.sort((a, b) => a.listName.localeCompare(b.listName) || a.value.localeCompare(b.value, 'sv'));
@@ -274,13 +907,13 @@ app.post('/api/value-list-definitions', authorize('value-list:manage'), async (r
   let constraints;
   try {
     constraints = await transaction(async (connection) => {
-      const bindings = await getValueListBindings(connection);
+      const definitions = await getAttributeDefinitions(connection);
       await insertObject(connection, objectId, 'cassis_valuelist', request.username);
       await connection.execute(
         'INSERT INTO cassis_valuelists (objectId, listName, listDescription) VALUES (?, ?, ?)',
         [objectId, listName, listDescription],
       );
-      return valueListConstraints(listName, bindings);
+      return valueListConstraints(listName, definitions);
     });
   } catch (error) {
     if (error.code === 'ER_DUP_ENTRY') fail(409, 'Value list name already exists');
@@ -305,8 +938,33 @@ app.put('/api/value-list-definitions/:id', authorize('value-list:manage'), async
   response.json({ objectId, listDescription });
 });
 
+app.delete('/api/value-list-definitions/:id', authorize('value-list:manage'), async (request, response) => {
+  const listId = id(request.params.id, 'value list id');
+  await transaction(async (connection) => {
+    const [lists] = await connection.execute(
+      'SELECT listName FROM cassis_valuelists WHERE objectId = ? FOR UPDATE', [listId],
+    );
+    if (!lists.length) fail(404, 'Value list not found');
+    const listName = lists[0].listName;
+    const [bindings] = await connection.execute(
+      'SELECT objectType FROM cassis_attribute_definitions WHERE valueListName = ? LIMIT 1', [listName],
+    );
+    if (bindings.length) {
+      fail(409, 'Värdelistan används av fält eller tilldelade användarroller och kan inte tas bort');
+    }
+    const [elements] = await connection.execute('SELECT objectId FROM cassis_valuelistelements WHERE listId = ?', [listId]);
+    for (const element of elements) {
+      await connection.execute('DELETE FROM cassis_objects WHERE objectId = ?', [element.objectId]);
+    }
+    await connection.execute('DELETE FROM cassis_objects WHERE objectId = ?', [listId]);
+  });
+  response.sendStatus(204);
+});
+
 app.post('/api/value-list-definitions/:id/values', authorize('value-list:manage'), async (request, response) => {
   const listId = id(request.params.id, 'value list id');
+  const code = text(request.body?.code, 'code', 128);
+  if (!code.trim()) fail(400, 'code must not be empty');
   const value = text(request.body?.value, 'value', 255);
   if (!value.trim()) fail(400, 'value must not be empty');
   const objectId = randomUUID();
@@ -315,23 +973,33 @@ app.post('/api/value-list-definitions/:id/values', authorize('value-list:manage'
     listName = await transaction(async (connection) => {
       const [lists] = await connection.execute('SELECT listName FROM cassis_valuelists WHERE objectId = ? FOR UPDATE', [listId]);
       if (!lists.length) fail(404, 'Value list not found');
-      const bindings = await getValueListBindings(connection);
-      const { maxValueLength } = valueListConstraints(lists[0].listName, bindings);
+      const definitions = await getAttributeDefinitions(connection);
+      const { maxValueLength } = valueListConstraints(lists[0].listName, definitions);
       if ([...value].length > maxValueLength) fail(400, `value must be at most ${maxValueLength} characters for this list`);
       await insertObject(connection, objectId, 'cassis_valuelistelement', request.username);
-      await connection.execute('INSERT INTO cassis_valuelistelements (objectId, listId, value) VALUES (?, ?, ?)',
-        [objectId, listId, value]);
+      await connection.execute('INSERT INTO cassis_valuelistelements (objectId, listId, code, value) VALUES (?, ?, ?, ?)',
+        [objectId, listId, code, value]);
       return lists[0].listName;
     });
   } catch (error) {
     if (error.code === 'ER_DUP_ENTRY') fail(409, 'Value already exists in this list');
     throw error;
   }
-  response.status(201).json(valueListElement(objectId, value, listName));
+  response.status(201).json(valueListElement(objectId, code, value, listName));
 });
 
 app.get('/api/value-list-bindings', async (_request, response) => {
   response.json(await getValueListBindings(pool));
+});
+
+app.get('/api/attribute-definitions', authorize('read'), async (_request, response) => {
+  response.json(await getAttributeDefinitions(pool));
+});
+
+app.get('/api/attribute-presentations', authorize('read'), async (request, response) => {
+  const objectType = text(request.query.objectType, 'objectType', 100);
+  const viewKey = text(request.query.viewKey, 'viewKey', 100);
+  response.json(await listAttributePresentations(pool, objectType, viewKey));
 });
 
 app.get('/api/cases', async (_request, response) => response.json(await cases()));
@@ -367,7 +1035,7 @@ app.get('/api/cases/:id/conversation', async (request, response) => {
   response.json(await conversationPosts(pool, caseId, request.userId));
 });
 
-app.post('/api/cases/:id/conversation', authorize('case:update'), async (request, response) => {
+app.post('/api/cases/:id/conversation', authorize('record:create'), async (request, response) => {
   const caseId = id(request.params.id, 'case id');
   const body = conversationBody(request.body);
   const postId = randomUUID();
@@ -511,7 +1179,7 @@ app.delete('/api/records/:id', authorize('record:delete'), async (request, respo
 
 app.get('/api/documents', async (_request, response) => {
   const [rows] = await pool.execute(
-    `SELECT o.*, d.recordId, d.name, d.documentType, d.documentType_ValueList, d.filetype, d.filesize, d.filename, d.originalFilename
+    `SELECT o.*, d.recordId, d.name, d.documentType, d.filetype, d.filesize, d.filename, d.originalFilename
      FROM base_document d JOIN cassis_objects o ON o.objectId = d.objectId ORDER BY o.created DESC, o.objectId`,
   );
   response.json(rows);
@@ -649,7 +1317,7 @@ app.post('/api/records/:id/documents', authorize('record:update'), uploadDocumen
     throw error;
   }
   const [rows] = await pool.execute(
-    `SELECT o.*, d.recordId, d.name, d.documentType, d.documentType_ValueList, d.filetype, d.filesize, d.filename, d.originalFilename
+    `SELECT o.*, d.recordId, d.name, d.documentType, d.filetype, d.filesize, d.filename, d.originalFilename
      FROM base_document d JOIN cassis_objects o ON o.objectId = d.objectId WHERE d.objectId = ?`, [objectId],
   );
   response.status(201).json(rows[0]);
@@ -657,7 +1325,16 @@ app.post('/api/records/:id/documents', authorize('record:update'), uploadDocumen
 
 app.get('/api/relations', async (_request, response) => {
   const [rows] = await pool.execute(
-    'SELECT id, sourceId, targetId, objectTypes, relationType, (id = targetId AND relationType = ?) AS automatic FROM cassis_relations ORDER BY id',
+    `SELECT r.id, r.sourceId, r.targetId, r.objectTypes, r.relationType,
+            (r.id = r.targetId AND r.relationType = ?) AS automatic
+     FROM cassis_relations r
+     LEFT JOIN cassis_roles cr ON cr.object_id = r.sourceId
+     LEFT JOIN cassis_groups g ON g.objectId = r.sourceId
+     LEFT JOIN cassis_users u ON u.id = r.targetId
+     WHERE r.relationType <> 'hasMember'
+        OR (r.objectTypes = 'cassis_roles-cassis_users' AND cr.object_id IS NOT NULL AND u.id IS NOT NULL)
+        OR (r.objectTypes = 'cassis_groups-cassis_users' AND g.objectId IS NOT NULL AND u.id IS NOT NULL)
+     ORDER BY r.id`,
     [PARENT_RELATION_TYPE],
   );
   response.json(rows.map((row) => ({ ...row, automatic: Boolean(row.automatic) })));

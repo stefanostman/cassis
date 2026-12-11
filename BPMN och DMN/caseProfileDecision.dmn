@@ -1,0 +1,84 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<definitions
+    xmlns="https://www.omg.org/spec/DMN/20191111/MODEL/"
+    xmlns:dmndi="https://www.omg.org/spec/DMN/20191111/DMNDI/"
+    xmlns:dc="http://www.omg.org/spec/DMN/20180521/DC/"
+    xmlns:di="http://www.omg.org/spec/DMN/20180521/DI/"
+    id="definitions"
+    name="CaseProfileDecision">
+
+  <decision id="caseProfileDecision"
+            name="Case Profile Lookup">
+
+    <decisionTable id="DecisionTable_1"
+                   hitPolicy="FIRST">
+
+      <input id="Input_lvks">
+        <inputExpression typeRef="string">
+          <text>lvks</text>
+        </inputExpression>
+      </input>
+
+      <input id="Input_role">
+        <inputExpression typeRef="string">
+          <text>role</text>
+        </inputExpression>
+      </input>
+
+      <output id="Output_caseProfile"
+              name="caseProfile"
+              typeRef="string"/>
+
+      <rule>
+        <inputEntry>
+          <text>"5000"</text>
+        </inputEntry>
+        <inputEntry>
+          <text>"HANDLAGGARE"</text>
+        </inputEntry>
+        <outputEntry>
+          <text>"CASE_A"</text>
+        </outputEntry>
+      </rule>
+
+      <rule>
+        <inputEntry>
+          <text>"5000"</text>
+        </inputEntry>
+        <inputEntry>
+          <text>"CHEF"</text>
+        </inputEntry>
+        <outputEntry>
+          <text>"CASE_B"</text>
+        </outputEntry>
+      </rule>
+
+      <rule>
+        <inputEntry>
+          <text>"6000"</text>
+        </inputEntry>
+        <inputEntry>
+          <text>"HANDLAGGARE"</text>
+        </inputEntry>
+        <outputEntry>
+          <text>"CASE_C"</text>
+        </outputEntry>
+      </rule>
+
+      <rule>
+        <inputEntry>
+          <text>-</text>
+        </inputEntry>
+        <inputEntry>
+          <text>-</text>
+        </inputEntry>
+        <outputEntry>
+          <text>"UNKNOWN"</text>
+        </outputEntry>
+      </rule>
+
+    </decisionTable>
+
+  </decision>
+
+</definitions>

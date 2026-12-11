@@ -1,9 +1,10 @@
 <div class="page-layout">
-  <aside class="metadata-sidebar" aria-label="Vänster metadatasektion"></aside>
   <main class="shell">
+
+
   <header class="topbar">
     <div>
-      <h1 aria-label="Cassis"><img src="cassis.svg" alt="" class="logo-icon">assis</h1>
+      <h1 aria-label="Cassis"><img src="cassis.svg" alt="" class="logo-icon">Cassis</h1>
     </div>
     @if (username()) {
       <div class="account">
@@ -16,6 +17,7 @@
   @if (error()) { <p class="error" role="alert">{{ error() }}</p> }
   @if (userMessage() && !can('user:create')) { <p role="status">{{ userMessage() }}</p> }
 
+
   @if (!username()) {
     <section class="panel login-panel" aria-labelledby="login-title">
       <h2 id="login-title">Logga in</h2>
@@ -26,8 +28,21 @@
       </form>
     </section>
   } @else {
+    @if (mustChangePassword()) {
+      <section class="panel login-panel" aria-labelledby="change-password-title">
+        <h2 id="change-password-title">Byt lösenord</h2>
+        <p>Du måste ange ett nytt lösenord innan du kan fortsätta.</p>
+        <form class="editor" (ngSubmit)="changeRequiredPassword()">
+          <label class="field-row"><span>Nytt lösenord</span><input name="changePassword" type="password" [(ngModel)]="changePassword" minlength="8" maxlength="1024" required autocomplete="new-password"></label>
+          <label class="field-row"><span>Bekräfta lösenord</span><input name="changePasswordConfirm" type="password" [(ngModel)]="changePasswordConfirm" minlength="8" maxlength="1024" required autocomplete="new-password"></label>
+          <button class="button button-primary" type="submit" [disabled]="busy() || changePassword.length < 8 || changePassword !== changePasswordConfirm">Byt lösenord</button>
+        </form>
+      </section>
+    } @else {
+
     <nav class="main-menu panel" aria-label="Huvudmeny" (click)="$event.stopPropagation()"
       (focusout)="menuFocusOut($event)" (keydown)="menuEscape($event)">
+      <button class="menu-direct" type="button" (click)="openConversationTab()">Ärendekonversation</button>
       <details [open]="openMenu === 'search'">
         <summary (click)="$event.preventDefault(); toggleMenu('search')">Sök</summary>
         <div class="menu-options">
@@ -37,137 +52,709 @@
       <details [open]="openMenu === 'create'">
         <summary (click)="$event.preventDefault(); toggleMenu('create')">Skapa</summary>
         <div class="menu-options">
-          <button type="button" (click)="createCaseFromMenu(caseTitle)" [disabled]="!can('case:create') || busy() || editing">Ärende</button>
+          <button type="button" (click)="createCaseFromMenu(caseTitle)" [disabled]="!can('case:create') || busy()">Ärende</button>
         </div>
       </details>
       <details [open]="openMenu === 'admin'">
         <summary #adminSummary (click)="$event.preventDefault(); toggleMenu('admin')">Administrera</summary>
         <div class="menu-options">
-          <button type="button" (click)="showAdmin('users'); adminSummary.focus()" [disabled]="!can('user:create') || busy()">Hantera Användare</button>
-          <button type="button" (click)="showAdmin('relations'); adminSummary.focus()" [disabled]="!can('relation:manage') || busy()">Hantera relationer</button>
-          <button type="button" (click)="showAdmin('valueLists'); adminSummary.focus()" [disabled]="!can('value-list:manage') || busy()">Hantera värdelistor</button>
+          <button type="button" (click)="showAdmin('users'); adminSummary.focus()" [disabled]="!can('user:create') || busy()">Användare</button>
+          <button type="button" (click)="showAdmin('roles'); adminSummary.focus()" [disabled]="!can('user:create') || busy()">Roller</button>
+          <button type="button" (click)="showAdmin('relations'); adminSummary.focus()" [disabled]="!can('relation:manage') || busy()">Relationer</button>
+          <button type="button" (click)="showAdmin('valueLists'); adminSummary.focus()" [disabled]="!can('value-list:manage') || busy()">Värdelistor</button>
+          <button type="button" (click)="showAdmin('timetables'); adminSummary.focus()" [disabled]="!can('timetable:manage') || busy()">Tidtabellsmallar</button>
+          <button type="button" (click)="showAdmin('groups'); adminSummary.focus()" [disabled]="!can('group:manage') || busy()">Grupper</button>
+          <button type="button" (click)="showAdmin('fieldTemplates'); adminSummary.focus()" [disabled]="!can('field-template:manage') || busy()">Områdesmallar</button>
         </div>
       </details>
     </nav>
 
-    <section class="panel admin-panel" [hidden]="!adminPanel" aria-label="Administration">
+    <section class="panel conversation" aria-labelledby="conversation-title" [hidden]="!conversationVisible()">
+      <h2 id="conversation-title">Ärendekonversation</h2>
+      @if (!selectedCase()) {
+        <p class="conversation-hint">Välj ett ärende för att se konversationen.</p>
+      } @else if (conversationForCaseId() !== selectedCaseId()) {
+        <p class="conversation-hint" role="status">Laddar konversationen…</p>
+      } @else {
+        @if (conversationError()) {
+          <p class="conversation-error" role="alert">{{ conversationError() }}</p>
+          <button class="button" type="button" (click)="loadConversation()" [disabled]="conversationLoading() || conversationSaving()">Försök igen</button>
+        }
+        @if (conversationLoading() && !conversationLoaded() && !conversationDraft.composing) {
+          <p class="conversation-hint" role="status">Laddar konversationen…</p>
+        } @else if (!conversationError() || conversationPosts().length || conversationDraft.composing) {
+          <div class="conversation-posts">
+            @for (post of conversationPosts(); track post.id) {
+              <article class="conversation-post">
+                <header class="conversation-post-header">
+                  <strong>{{ post.authorName }}</strong>
+                  <time>{{ (post.created.replace(' ', 'T') + 'Z') | date:'yyyy-MM-dd HH:mm' }}</time>
+                </header>
+                @if (conversationDraft.editingId === post.id) {
+                  <form (ngSubmit)="saveConversationPost(true)">
+                    <textarea name="editPost" [(ngModel)]="conversationDraft.editingText" maxlength="4000" aria-label="Redigera inlägg" [disabled]="conversationSaving()" required></textarea>
+                    <div class="conversation-actions">
+                      <button class="button" type="submit" [disabled]="conversationSaving() || !conversationDraft.editingText.trim()">Spara</button>
+                      <button class="button" type="button" (click)="conversationDraft.editingId = ''; conversationDraft.editingText = ''" [disabled]="conversationSaving()">Avbryt</button>
+                    </div>
+                  </form>
+                } @else {
+                  <p class="conversation-text">{{ post.body }}</p>
+                  @if (post.isOwn && can('case:update')) {
+                    <button class="button" type="button" (click)="editConversationPost(post)" [disabled]="conversationSaving()">Redigera</button>
+                  }
+                }
+              </article>
+            }
+          </div>
+          @if (can('case:update')) {
+            @if (conversationDraft.composing) {
+              <form class="conversation-post" (ngSubmit)="saveConversationPost(false)">
+                <header class="conversation-post-header"><strong>{{ username() }}</strong></header>
+                <textarea name="newPost" [(ngModel)]="conversationDraft.newText" maxlength="4000" aria-label="Nytt inlägg" [disabled]="conversationSaving()" required></textarea>
+                <div class="conversation-actions">
+                  <button class="button" type="submit" [disabled]="conversationSaving() || !conversationDraft.newText.trim()">Skicka</button>
+                  <button class="button" type="button" (click)="conversationDraft.composing = false" [disabled]="conversationSaving()">Avbryt</button>
+                </div>
+              </form>
+            } @else {
+              <button class="button" type="button" (click)="conversationDraft.composing = true" [disabled]="conversationSaving()">{{ conversationPosts().length ? 'Nytt inlägg' : 'Skapa konversation' }}</button>
+            }
+          } @else if (!conversationPosts().length) {
+            <p class="conversation-hint">Inga inlägg ännu.</p>
+          }
+        }
+      }
+    </section>
+
+    <section class="panel admin-panel" [hidden]="!adminPanel || conversationVisible()" aria-label="Administration">
+      @if (can('timetable:manage')) {
+        <div [hidden]="adminPanel !== 'timetables'">
+          <div class="panel-heading timetable-admin-heading">
+            <h2>Hantera tidtabeller</h2>
+            @if (selectedTimetable) {
+              <div class="actions">
+                <button class="button button-secondary" type="button" (click)="backToTimetables()" [disabled]="busy()">Tillbaka till tidtabeller</button>
+                @if (timetableActivityEditorOpen) {
+                  <button class="button button-secondary" type="button" (click)="cancelTimetableActivityEdit()" [disabled]="busy()">Tillbaka till egenskaper</button>
+                }
+                @if (!timetableActivityEditorOpen || selectedTimetableActivity) {
+                  <button class="button button-secondary timetable-activity-add" type="button" (click)="newTimetableActivity()" [disabled]="busy()">Ny tidtabellsaktivitet</button>
+                }
+              </div>
+            }
+          </div>
+          <div class="admin-split-layout timetable-admin-layout" [class.timetable-selected]="!!selectedTimetable">
+          @if (!selectedTimetable) {
+          <div class="admin-split-list-column">
+          <label class="admin-list-search"><input name="timetableSearch" [(ngModel)]="adminListSearch.timetables"
+            aria-label="Sök tidtabeller" placeholder="Namn, Beskrivning, Ägare, Från datum, Till datum, Delmall, Data Steward, Dataansvarig"></label>
+          <div class="table-wrap admin-split-list" role="region" aria-label="Tidtabeller" tabindex="0">
+            <table class="data-table admin-list-table">
+              <thead><tr>@for (column of adminColumnsFor('timetables'); track column.key) {
+                <th scope="col" [attr.aria-sort]="tableSortAria('timetables', column.key)"><button class="table-sort" type="button" (click)="sortTable('timetables', column.key)">{{ column.label }} <span aria-hidden="true">{{ tableSortIndicator('timetables', column.key) }}</span></button></th>
+              }</tr></thead>
+              <tbody>
+                @for (timetable of visibleTimetables(); track timetable.objectId) {
+                  <tr class="timetable-row" tabindex="0" [attr.aria-label]="'Öppna tidtabell ' + timetable.object_name" [attr.aria-disabled]="busy()" (click)="selectTimetable(timetable)" (keydown.enter)="selectTimetable(timetable)" (keydown.space)="$event.preventDefault(); selectTimetable(timetable)">
+                    @for (column of adminColumnsFor('timetables'); track column.key) {
+                      <td class="admin-boolean-cell">@if (adminCellShowsCheck('timetables', timetable, column.key)) { <img class="admin-boolean-icon" src="/distribution-later.png" alt="Ja" title="Ja"> } @else { {{ adminCellText('timetables', timetable, column.key) }} }</td>
+                    }
+                  </tr>
+                } @empty { <tr><td class="empty-cell" [attr.colspan]="adminColumnsFor('timetables').length">{{ adminListSearch.timetables.trim() ? 'Inga tidtabeller matchar sökningen.' : (timetablesLoaded() ? 'Inga tidtabeller finns.' : 'Tidtabellerna är inte inlästa.') }}</td></tr> }
+              </tbody>
+            </table>
+          </div>
+          </div>
+          } @else {
+          <div class="admin-split-list-column">
+            <div class="timetable-activity-list-controls">
+            <label class="admin-list-search"><input name="timetableActivitySearch" [(ngModel)]="timetableActivitySearch"
+              aria-label="Sök tidtabellsaktiviteter" [placeholder]="timetableActivitySearchPlaceholder"></label>
+            </div>
+            <div class="table-wrap admin-split-list timetable-activity-list" role="region" aria-label="Tidtabellsaktiviteter" tabindex="0">
+              <table class="data-table">
+                <thead><tr>@for (column of activityColumns; track column.key) {
+                  <th scope="col" [attr.aria-sort]="tableSortAria('timetableActivities', column.key)"><button class="table-sort" type="button" (click)="sortTable('timetableActivities', column.key)">{{ column.label }} <span aria-hidden="true">{{ tableSortIndicator('timetableActivities', column.key) }}</span></button></th>
+                }</tr></thead>
+                <tbody>@for (activity of visibleTimetableActivities(); track activity.objectId) {
+                  <tr class="timetable-activity-row" tabindex="0" [class.selected-activity-row]="selectedTimetableActivity?.objectId === activity.objectId"
+                    [attr.aria-label]="'Redigera tidtabellsaktivitet ' + activity.objectName" [attr.aria-disabled]="busy()"
+                    (click)="selectTimetableActivity(activity)" (keydown.enter)="selectTimetableActivity(activity)"
+                    (keydown.space)="$event.preventDefault(); selectTimetableActivity(activity)">
+                    @for (column of activityColumns; track column.key) {
+                      <td class="admin-boolean-cell">@if (column.key === 'isExternallyControlled') { @if (activity.isExternallyControlled) { <img class="admin-boolean-icon" src="/distribution-later.png" alt="Ja" title="Ja"> } } @else { {{ activityCell(activity, column.key) }} }</td>
+                    }
+                  </tr>
+                } @empty { <tr><td class="empty-cell" [attr.colspan]="activityColumns.length">{{ timetableActivitySearch.trim() ? 'Inga aktiviteter matchar sökningen.' : 'Inga tidtabellsaktiviteter finns.' }}</td></tr> }</tbody>
+              </table>
+            </div>
+          </div>
+          }
+          <div class="admin-split-editor timetable-admin-editor">
+          @if (!selectedTimetable) {
+          <h3 class="user-form-title">Ny tidtabell</h3>
+          <form class="editor timetable-form" (ngSubmit)="createTimetable()">
+            <label class="field-row"><span>Namn</span><input name="timetableName" [(ngModel)]="timetableForm.object_name" maxlength="128" required></label>
+            <label class="field-row"><span>Beskrivning</span><input name="timetableDescription" [(ngModel)]="timetableForm.description" maxlength="256"></label>
+            <label class="field-row"><span>Ägare</span><input name="timetableOwner" [(ngModel)]="timetableForm.owner" maxlength="128" required></label>
+            <label class="field-row"><span>Från datum</span><input name="timetableFromDate" type="date" [(ngModel)]="timetableForm.fromDate" required></label>
+            <label class="field-row"><span>Till datum</span><input name="timetableToDate" type="date" [(ngModel)]="timetableForm.toDate" [attr.min]="timetableForm.fromDate || null"></label>
+            <label class="field-row"><span>Delmall</span><input class="timetable-checkbox" name="timetableIsSubtemplate" type="checkbox" [(ngModel)]="timetableForm.isSubtemplate"></label>
+            <label class="field-row"><span>Data Steward</span><select name="timetableDataSteward" [(ngModel)]="timetableForm.dataSteward" required><option value="" disabled>Välj administratör</option>@for (steward of timetableStewards(); track steward) { <option [value]="steward">{{ steward }}</option> }</select></label>
+            @if (timetablesLoaded() && !timetableStewards().length) { <p class="hint">Inga administratörer har ett fullständigt namn.</p> }
+            <label class="field-row"><span>Dataansvarig</span><input name="timetableDataResponsible" [(ngModel)]="timetableForm.dataResponsible" maxlength="45"></label>
+            <button class="button button-primary" type="submit" [disabled]="busy() || !timetableForm.object_name.trim() || !timetableForm.owner.trim() || !timetableForm.fromDate || (!!timetableForm.toDate && timetableForm.fromDate > timetableForm.toDate) || !timetableStewards().includes(timetableForm.dataSteward)">Skapa tidtabell</button>
+          </form>
+          } @else if (selectedTimetable; as timetable) {
+            <div class="timetable-heading">
+              <h3>{{ timetable.object_name }}</h3>
+            </div>
+            @if (!timetableActivityEditorOpen) {
+              <h3 class="user-form-title">Egenskaper för tidtabellen</h3>
+              <form class="editor timetable-form" (ngSubmit)="saveTimetable()">
+                  <label class="field-row"><span>Namn</span><input name="editTimetableName" [(ngModel)]="timetableEditForm.object_name" maxlength="128" required></label>
+                  <label class="field-row"><span>Beskrivning</span><input name="editTimetableDescription" [(ngModel)]="timetableEditForm.description" maxlength="256"></label>
+                  <label class="field-row"><span>Ägare</span><input name="editTimetableOwner" [(ngModel)]="timetableEditForm.owner" maxlength="128" required></label>
+                  <label class="field-row"><span>Från datum</span><input name="editTimetableFromDate" type="date" [(ngModel)]="timetableEditForm.fromDate" required></label>
+                  <label class="field-row"><span>Till datum</span><input name="editTimetableToDate" type="date" [(ngModel)]="timetableEditForm.toDate" [attr.min]="timetableEditForm.fromDate || null"></label>
+                  <label class="field-row"><span>Delmall</span><input class="timetable-checkbox" name="editTimetableIsSubtemplate" type="checkbox" [(ngModel)]="timetableEditForm.isSubtemplate"></label>
+                  <label class="field-row"><span>Data Steward</span><select name="editTimetableDataSteward" [(ngModel)]="timetableEditForm.dataSteward" required>
+                    <option value="" disabled>Välj administratör</option>
+                    @if (timetableEditForm.dataSteward && !timetableStewards().includes(timetableEditForm.dataSteward)) { <option [value]="timetableEditForm.dataSteward" disabled>{{ timetableEditForm.dataSteward }} (inte längre administratör)</option> }
+                    @for (steward of timetableStewards(); track steward) { <option [value]="steward">{{ steward }}</option> }
+                  </select></label>
+                  <label class="field-row"><span>Dataansvarig</span><input name="editTimetableDataResponsible" [(ngModel)]="timetableEditForm.dataResponsible" maxlength="45"></label>
+                  <button class="button button-primary" type="submit" [disabled]="busy() || !timetableEditForm.object_name.trim() || !timetableEditForm.owner.trim() || !timetableEditForm.fromDate || (!!timetableEditForm.toDate && timetableEditForm.fromDate > timetableEditForm.toDate) || !timetableStewards().includes(timetableEditForm.dataSteward)">Spara tidtabell</button>
+                  <button class="button button-danger" type="button" (click)="deleteTimetable()" [disabled]="busy()">Ta bort tidtabell</button>
+                  </form>
+            } @else {
+              <div class="timetable-heading">
+                <h3>{{ selectedTimetableActivity ? 'Redigera tidtabellsaktivitet' : 'Ny tidtabellsaktivitet' }}</h3>
+              </div>
+              <form class="activity-form" (ngSubmit)="selectedTimetableActivity ? saveTimetableActivity() : createTimetableActivity()">
+                  <label><span>Namn</span><input name="activityName" [(ngModel)]="activityForm.objectName" maxlength="256" required></label>
+                  <label><span>Beskrivning</span><input name="activityDescription" [(ngModel)]="activityForm.description" maxlength="128"></label>
+                  <label><span>Ägare</span><input name="activityOwner" [(ngModel)]="activityForm.owner" maxlength="128" required></label>
+                  <label><span>Från datum</span><input name="activityFromDate" type="date" [(ngModel)]="activityForm.fromDate" required></label>
+                  <label><span>Till datum</span><input name="activityToDate" type="date" [(ngModel)]="activityForm.toDate" [attr.min]="activityForm.fromDate || null"></label>
+                  <label><span>Externt ID</span><input name="activityExternalId" [(ngModel)]="activityForm.externalId" maxlength="36"></label>
+                  <label><span>Sorteringsordning</span><input name="activitySortOrder" type="number" step="1" [(ngModel)]="activityForm.sortOrder" required></label>
+                  <label><span>Antal dagar</span><input name="activityNumberOfDays" type="number" step="1" [(ngModel)]="activityForm.numberOfDays" required></label>
+                  <label><span>Nivå</span><input name="activityLevel" type="number" step="1" [(ngModel)]="activityForm.level"></label>
+                  <label><span>Riktning</span><input name="activityDirection" [(ngModel)]="activityForm.direction" maxlength="128"></label>
+                  <label><span>Extern kategori</span><select name="activityExternalCategory" [(ngModel)]="activityForm.externalCategory">
+                    <option value="">Ingen extern kategori</option>@for (option of timetableActivityValues()['externalCategory'] || []; track $index) { <option [value]="option.value">{{ option.value }}</option> }
+                  </select></label>
+                  <label class="activity-checkbox"><input name="activityIsExternallyControlled" type="checkbox" [(ngModel)]="activityForm.isExternallyControlled"><span>Externt styrd</span></label>
+                  <label><span>Roll</span><select name="activityRoleCode" [(ngModel)]="activityForm.roleCode">
+                    <option value="">Ingen roll</option>@for (option of timetableActivityValues()['roleCode'] || []; track $index) { <option [value]="option.code">{{ option.code }} - {{ option.value }}</option> }
+                  </select></label>
+                  <label><span>Aktivitet</span><select name="activityKeyCode" [(ngModel)]="activityForm.timeTableActivityKeyCode" required>
+                    <option value="" disabled>Välj aktivitet</option>@for (option of timetableActivityValues()['timeTableActivityKeyCode'] || []; track $index) { <option [value]="option.code">{{ option.code }} - {{ option.value }}</option> }
+                  </select></label>
+                  <label><span>Aktivitetstyp</span><select name="activityTypeCode" [(ngModel)]="activityForm.timetableActivityTypeCode" required>
+                    <option value="" disabled>Välj aktivitetstyp</option>@for (option of timetableActivityValues()['timetableActivityTypeCode'] || []; track $index) { <option [value]="option.code">{{ option.code }} - {{ option.value }}</option> }
+                  </select></label>
+                  <label><span>Delmall</span><select name="activitySubtemplateAnchor" [(ngModel)]="activityForm.subtemplateAnchor">
+                    <option value="">Ingen delmall</option>@for (item of timetables(); track item.objectId) { @if (item.isSubtemplate) { <option [value]="item.objectId">{{ item.object_name }}</option> } }
+                  </select></label>
+                  <div class="activity-actions">
+                    <button class="button button-primary" type="submit" [disabled]="busy() || !activityForm.objectName.trim() || !activityForm.owner.trim() || !activityForm.fromDate || (!!activityForm.toDate && activityForm.fromDate > activityForm.toDate) || activityForm.sortOrder === null || activityForm.numberOfDays === null || !activityForm.timeTableActivityKeyCode || !activityForm.timetableActivityTypeCode">{{ selectedTimetableActivity ? 'Spara aktivitet' : 'Lägg till aktivitet' }}</button>
+                  </div>
+              </form>
+            }
+          }
+          @if (timetableMessage()) { <p role="status">{{ timetableMessage() }}</p> }
+          </div>
+          </div>
+        </div>
+      }
+
       @if (can('relation:manage')) {
         <div [hidden]="adminPanel !== 'relations'">
           <h2>Hantera relationer</h2>
-          <div class="user-list" aria-label="Relationer">
-            @for (relation of relations(); track relation.id) {
-              <button type="button" class="user-list-item" [attr.aria-pressed]="selectedRelation?.id === relation.id"
-                (click)="selectRelation(relation)" [disabled]="busy()">
-                <strong>{{ objectLabel(relation.sourceId) }} → {{ objectLabel(relation.targetId) }}</strong>
-                <span>{{ relation.objectTypes }}{{ relation.relationType ? ' · ' + relation.relationType : '' }}{{ relation.automatic ? ' (automatisk)' : '' }}</span>
-              </button>
-            } @empty { <p class="hint">Inga relationer ännu.</p> }
+          <div class="admin-split-layout">
+          <div class="admin-split-list-column">
+          <label class="admin-list-search"><input name="relationSearch" [(ngModel)]="adminListSearch.relations"
+            aria-label="Sök relationer" placeholder="Från, Till, Objekttyper, Relationstyp"></label>
+          <div class="table-wrap admin-split-list" role="region" aria-label="Relationer">
+            <table class="data-table admin-list-table">
+              <thead><tr>@for (column of adminColumnsFor('relations'); track column.key) {
+                <th scope="col" [attr.aria-sort]="tableSortAria('relations', column.key)"><button class="table-sort" type="button" (click)="sortTable('relations', column.key)">{{ column.label }} <span>{{ tableSortIndicator('relations', column.key) }}</span></button></th>
+              }</tr></thead>
+              <tbody>
+                @for (relation of visibleRelations(); track relation.id) {
+                  <tr [class.list-row-selected]="selectedRelation?.id === relation.id">
+                    @for (column of adminColumnsFor('relations'); track column.key) {
+                      <td>
+                        @if (column.key === 'sourceId') {
+                          <button type="button" class="user-list-item" [attr.aria-pressed]="selectedRelation?.id === relation.id"
+                            (click)="selectRelation(relation)" [disabled]="busy()">{{ adminCellText('relations', relation, column.key) }}</button>
+                        } @else { {{ adminCellText('relations', relation, column.key) }} }
+                      </td>
+                    }
+                  </tr>
+                } @empty { <tr><td class="empty-cell" [attr.colspan]="adminColumnsFor('relations').length">{{ adminListSearch.relations.trim() ? 'Inga relationer matchar sökningen.' : 'Inga relationer ännu.' }}</td></tr> }
+              </tbody>
+            </table>
           </div>
-          <button class="button button-secondary" type="button" (click)="newRelation()" [disabled]="busy()">Ny relation</button>
+          </div>
+          <div class="admin-split-editor">
+          @if (selectedRelation) {
+            <button class="button button-secondary" type="button" (click)="newRelation()" [disabled]="busy()">Avbryt ändring</button>
+          }
           <h3 class="user-form-title">{{ selectedRelation ? 'Relationsdetaljer' : 'Skapa relation' }}</h3>
           @if (selectedRelation?.automatic) { <p class="hint">Automatisk ärende–handling-relation. Ändras via handlingen.</p> }
+          @if (selectedRelation?.relationType === 'hasMember') { <p class="hint">Rollmedlemskap hanteras i rolladministrationen. Ändras via Rollen och Medlemmar.</p> }
           @if (editing) { <p class="hint">Spara eller avbryt ärendet eller handlingen innan du ändrar relationer.</p> }
           <form class="editor relation-form" (ngSubmit)="saveRelation()">
             <label class="field-row"><span>Från</span>
-              <select name="sourceId" [(ngModel)]="relationForm.sourceId" [disabled]="busy() || !!selectedRelation?.automatic" required>
+              <select name="sourceId" [(ngModel)]="relationForm.sourceId" [disabled]="busy() || !!selectedRelation?.automatic || selectedRelation?.relationType === 'hasMember'" required>
                 <option value="">Välj objekt</option>
                 @if (relationForm.sourceId && !knownObject(relationForm.sourceId)) { <option [value]="relationForm.sourceId">{{ objectLabel(relationForm.sourceId) }}</option> }
                 @for (item of cases(); track item.objectId) { <option [value]="item.objectId">{{ objectLabel(item.objectId) }}</option> }
                 @for (item of records(); track item.objectId) { <option [value]="item.objectId">{{ objectLabel(item.objectId) }}</option> }
+                @for (role of relationRoles(); track role.objectId) { <option [value]="role.objectId">{{ objectLabel(role.objectId) }}</option> }
+                @for (group of groups(); track group.objectId) { <option [value]="group.objectId">{{ objectLabel(group.objectId) }}</option> }
               </select>
             </label>
             <label class="field-row"><span>Till</span>
-              <select name="targetId" [(ngModel)]="relationForm.targetId" [disabled]="busy() || !!selectedRelation?.automatic" required>
+              <select name="targetId" [(ngModel)]="relationForm.targetId" [disabled]="busy() || !!selectedRelation?.automatic || selectedRelation?.relationType === 'hasMember'" required>
                 <option value="">Välj objekt</option>
                 @if (relationForm.targetId && !knownObject(relationForm.targetId)) { <option [value]="relationForm.targetId">{{ objectLabel(relationForm.targetId) }}</option> }
                 @for (item of cases(); track item.objectId) { <option [value]="item.objectId">{{ objectLabel(item.objectId) }}</option> }
                 @for (item of records(); track item.objectId) { <option [value]="item.objectId">{{ objectLabel(item.objectId) }}</option> }
+                @for (user of relationUsers(); track user.id) { <option [value]="user.id">{{ objectLabel(user.id) }}</option> }
               </select>
             </label>
-            <label class="field-row"><span>Relationstyp</span><input name="relationType" [(ngModel)]="relationForm.relationType" [disabled]="busy() || !!selectedRelation?.automatic" maxlength="100" placeholder="Valfri"></label>
+            <label class="field-row"><span>Relationstyp</span><input name="relationType" [(ngModel)]="relationForm.relationType" [disabled]="busy() || !!selectedRelation?.automatic || selectedRelation?.relationType === 'hasMember'" maxlength="100" placeholder="Valfri"></label>
             @if (selectedRelation) { <div class="field-row"><span>Objekttyper (sparade)</span><span>{{ selectedRelation.objectTypes }}</span></div> }
             <div class="actions">
-              <button class="button button-primary" type="submit" [disabled]="busy() || editing || !!selectedRelation?.automatic || !relationForm.sourceId || !relationForm.targetId">{{ selectedRelation ? 'Spara ändringar' : 'Skapa relation' }}</button>
+              <button class="button button-primary" type="submit" [disabled]="busy() || editing || !!selectedRelation?.automatic || selectedRelation?.relationType === 'hasMember' || !relationForm.sourceId || !relationForm.targetId">{{ selectedRelation ? 'Spara ändringar' : 'Skapa relation' }}</button>
               @if (selectedRelation) {
                 <button class="button button-danger" type="button" (click)="deleteRelation()" [disabled]="busy() || editing || selectedRelation.automatic">Ta bort relation</button>
               }
             </div>
             @if (relationMessage()) { <p role="status">{{ relationMessage() }}</p> }
           </form>
+          </div>
+          </div>
         </div>
       }
+
+      @if (can('field-template:manage')) {
+        <div [hidden]="adminPanel !== 'fieldTemplates'">
+          <h2>Hantera områdesmallar</h2>
+          <div class="admin-split-layout field-template-layout">
+            <div class="admin-split-list-column">
+            <label class="admin-list-search"><input name="fieldTemplateSearch" [(ngModel)]="adminListSearch.fieldTemplates"
+              aria-label="Sök områdesmallar" placeholder="Namn, Beskrivning, Processteg, Fördelas senare, Områdesroll, Distributionsgrupp"></label>
+            <div class="table-wrap field-template-list" role="region" aria-label="Områdesmallar" tabindex="0">
+              <table class="data-table admin-list-table">
+                <thead><tr>@for (column of adminColumnsFor('fieldTemplates'); track column.key) {
+                  <th scope="col" [attr.aria-sort]="tableSortAria('fieldTemplates', column.key)"><button class="table-sort" type="button" (click)="sortTable('fieldTemplates', column.key)">{{ column.label }} <span>{{ tableSortIndicator('fieldTemplates', column.key) }}</span></button></th>
+                }</tr></thead>
+                <tbody>
+                  @for (template of visibleFieldTemplates(); track template.objectId) {
+                    <tr class="timetable-row" tabindex="0" [attr.aria-label]="'Redigera områdesmall ' + template.object_name" [attr.aria-disabled]="busy()"
+                      (click)="selectFieldTemplate(template)" (keydown.enter)="selectFieldTemplate(template)" (keydown.space)="$event.preventDefault(); selectFieldTemplate(template)">
+                      @for (column of adminColumnsFor('fieldTemplates'); track column.key) {
+                        <td class="admin-boolean-cell">@if (adminCellShowsCheck('fieldTemplates', template, column.key)) { <img class="admin-boolean-icon" src="/distribution-later.png" alt="Ja" title="Ja"> } @else { {{ adminCellText('fieldTemplates', template, column.key) }} }</td>
+                      }
+                    </tr>
+                  } @empty { <tr><td class="empty-cell" [attr.colspan]="adminColumnsFor('fieldTemplates').length">{{ adminListSearch.fieldTemplates.trim() ? 'Inga områdesmallar matchar sökningen.' : (fieldTemplatesLoaded() ? 'Inga områdesmallar finns.' : 'Områdesmallarna är inte inlästa.') }}</td></tr> }
+                </tbody>
+              </table>
+            </div>
+            </div>
+          <div class="field-template-editor">
+            @if (!selectedFieldTemplate) {
+              <h3 class="user-form-title">Ny områdesmall</h3>
+            } @else {
+              <div class="timetable-heading">
+                <button class="button button-secondary" type="button" (click)="newFieldTemplate()" [disabled]="busy()">Avbryt ändring</button>
+                <h3>{{ selectedFieldTemplate.object_name }}</h3>
+              </div>
+              <h3 class="user-form-title">Ändra områdesmall</h3>
+            }
+          <form class="editor relation-form" (ngSubmit)="saveFieldTemplate()">
+            <label class="field-row"><span>Namn</span><input name="fieldTemplateName" [(ngModel)]="fieldTemplateForm.object_name" maxlength="256" required></label>
+            <label class="field-row"><span>Beskrivning</span><textarea name="fieldTemplateDescription" [(ngModel)]="fieldTemplateForm.description" maxlength="256"></textarea></label>
+            <label class="field-row"><span>Processteg</span>
+              <select name="fieldTemplateProcessStep" [(ngModel)]="fieldTemplateForm.processStep" required>
+                <option value="" disabled>Välj processteg</option>
+                @for (step of fieldTemplateProcessStepValues(); track step) { <option [value]="step">{{ step }}</option> }
+              </select>
+            </label>
+            <label class="field-row"><span>Fördelas senare</span><input class="timetable-checkbox" name="fieldTemplateIsBlockingDistribution" type="checkbox" [(ngModel)]="fieldTemplateForm.isBlockingDistribution"></label>
+            <label class="field-row"><span>Områdesroll</span>
+              <select name="fieldTemplateRole" [(ngModel)]="fieldTemplateForm.roleCode" required>
+                <option value="" disabled>Välj områdesroll</option>
+                @for (role of fieldTemplateRoleValues(); track role) { <option [value]="role">{{ role }}</option> }
+              </select>
+            </label>
+            <label class="field-row"><span>Distributionsgrupp</span>
+              <select name="fieldTemplateGroup" [(ngModel)]="fieldTemplateForm.distributionGroup" required>
+                <option value="" disabled>Välj grupp</option>
+                @for (group of groups(); track group.objectId) { <option [value]="group.objectId">{{ group.name }}</option> }
+              </select>
+            </label>
+            @if (!fieldTemplateRoleValues().length) { <p class="hint">Lägg till minst ett värde i värdelistan fieldRole.</p> }
+            @if (!groups().length) { <p class="hint">Skapa en grupp innan du skapar en områdesmall.</p> }
+            <button class="button button-primary" type="submit" [disabled]="busy() || !fieldTemplateForm.object_name.trim() || !fieldTemplateForm.processStep.trim() || !fieldTemplateForm.roleCode || !fieldTemplateForm.distributionGroup">{{ selectedFieldTemplate ? 'Spara områdesmall' : 'Skapa områdesmall' }}</button>
+            @if (selectedFieldTemplate) {
+              <button class="button button-danger" type="button" (click)="deleteFieldTemplate()" [disabled]="busy()">Ta bort områdesmall</button>
+            }
+          </form>
+          @if (fieldTemplateMessage()) { <p role="status">{{ fieldTemplateMessage() }}</p> }
+          </div>
+          </div>
+        </div>
+      }
+
+      @if (can('group:manage')) {
+        <div [hidden]="adminPanel !== 'groups'">
+          <h2>Hantera grupper</h2>
+          <div class="admin-split-layout">
+            <div class="admin-split-list-column">
+            <label class="admin-list-search"><input name="groupSearch" [(ngModel)]="adminListSearch.groups"
+              aria-label="Sök grupper" placeholder="Namn, Administratör, Beskrivning"></label>
+            <div class="table-wrap admin-split-list" role="region" aria-label="Grupper" tabindex="0">
+              <table class="data-table admin-list-table">
+                <thead><tr>@for (column of adminColumnsFor('groups'); track column.key) {
+                  <th scope="col" [attr.aria-sort]="tableSortAria('groups', column.key)"><button class="table-sort" type="button" (click)="sortTable('groups', column.key)">{{ column.label }} <span>{{ tableSortIndicator('groups', column.key) }}</span></button></th>
+                }</tr></thead>
+                <tbody>
+                  @for (group of visibleGroups(); track group.objectId) {
+                    <tr class="timetable-row" tabindex="0" [attr.aria-label]="'Öppna grupp ' + group.name" [attr.aria-disabled]="busy()"
+                      (click)="selectGroup(group)" (keydown.enter)="selectGroup(group)" (keydown.space)="$event.preventDefault(); selectGroup(group)">
+                          @for (column of adminColumnsFor('groups'); track column.key) { <td>{{ adminCellText('groups', group, column.key) }}</td> }
+                    </tr>
+                        } @empty { <tr><td class="empty-cell" [attr.colspan]="adminColumnsFor('groups').length">{{ adminListSearch.groups.trim() ? 'Inga grupper matchar sökningen.' : (groupsLoaded() ? 'Inga grupper finns.' : 'Grupperna är inte inlästa.') }}</td></tr> }
+                </tbody>
+              </table>
+            </div>
+            </div>
+            <div class="admin-split-editor">
+          @if (!selectedGroup) {
+            <h3 class="user-form-title">Ny grupp</h3>
+            <form class="editor relation-form" (ngSubmit)="createGroup()">
+              <label class="field-row"><span>Namn</span><input name="groupName" [(ngModel)]="groupForm.name" maxlength="100" required></label>
+              <label class="field-row"><span>Administratör</span>
+                <select name="groupAdministrator" [(ngModel)]="groupForm.administratorId" required>
+                  <option value="" disabled>Välj administratör</option>
+                  @for (user of groupUsers(); track user.id) { <option [value]="user.id">{{ groupUserLabel(user) }}</option> }
+                </select>
+              </label>
+              <label class="field-row"><span>Beskrivning</span><textarea name="groupDescription" [(ngModel)]="groupForm.description"></textarea></label>
+              <button class="button button-primary" type="submit" [disabled]="busy() || !groupForm.name.trim() || !groupForm.administratorId">Skapa grupp</button>
+            </form>
+          } @else {
+            <div class="timetable-heading">
+              <button class="button button-secondary" type="button" (click)="backToGroups()" [disabled]="busy()">Avbryt ändring</button>
+              <h3>{{ selectedGroup.name }}</h3>
+            </div>
+            <div class="value-list-tabs" role="tablist" aria-label="Grupp">
+              <button type="button" role="tab" [attr.aria-selected]="groupTab === 'properties'" (click)="groupTab = 'properties'">Egenskaper</button>
+              <button type="button" role="tab" [attr.aria-selected]="groupTab === 'members'" (click)="groupTab = 'members'">Medlemmar</button>
+            </div>
+            @if (groupTab === 'properties') {
+              <section role="tabpanel" aria-label="Egenskaper">
+                <dl class="field-list"><div class="field-row"><dt>Namn</dt><dd>{{ selectedGroup.name }}</dd></div></dl>
+                <form class="editor relation-form" (ngSubmit)="saveGroup()">
+                  <label class="field-row"><span>Administratör</span>
+                    <select name="editGroupAdministrator" [(ngModel)]="groupEditForm.administratorId" required>
+                      <option value="" disabled>Välj administratör</option>
+                      @for (user of groupUsers(); track user.id) { <option [value]="user.id">{{ groupUserLabel(user) }}</option> }
+                    </select>
+                  </label>
+                  <label class="field-row"><span>Beskrivning</span><textarea name="editGroupDescription" [(ngModel)]="groupEditForm.description"></textarea></label>
+                  <button class="button button-primary" type="submit" [disabled]="busy() || !groupEditForm.administratorId">Spara egenskaper</button>
+                  <button class="button button-danger" type="button" (click)="deleteGroup()" [disabled]="busy()">Ta bort grupp</button>
+                </form>
+              </section>
+            } @else {
+              <section class="member-admin-section" role="tabpanel" aria-label="Medlemmar">
+                <div class="table-wrap member-table user-list" role="region" aria-label="Gruppmedlemmar">
+                  <table class="data-table admin-list-table">
+                    <thead><tr>@for (column of adminColumnsFor('groupMembers'); track column.key) { <th scope="col">{{ column.label }}</th> }<th scope="col">Åtgärd</th></tr></thead>
+                    <tbody>
+                      @for (member of groupMembers(); track member.id) {
+                        <tr>@for (column of adminColumnsFor('groupMembers'); track column.key) { <td>{{ adminCellText('groupMembers', member, column.key) }}</td> }
+                          <td><button class="icon-button button-danger" type="button" (click)="removeGroupMember(member)" [disabled]="busy()" aria-label="Ta bort medlem" title="Ta bort medlem">×</button></td></tr>
+                      } @empty { <tr><td class="empty-cell" [attr.colspan]="adminColumnsFor('groupMembers').length + 1">Gruppen har inga medlemmar.</td></tr> }
+                    </tbody>
+                  </table>
+                </div>
+                <form class="editor relation-form member-picker-form" (ngSubmit)="addGroupMember()">
+                  <label class="field-row member-picker-row"><span>Ny medlem</span>
+                    <select #groupMemberSelect name="groupMember" [value]="groupMemberToAdd" (change)="selectGroupMember(groupMemberSelect.value)" required>
+                      <option value="" disabled>Välj användare</option>
+                      @for (user of availableGroupMembers(); track user.id) { <option [value]="user.id">{{ groupUserLabel(user) }}</option> }
+                    </select>
+                  </label>
+                  <button class="button button-primary" type="submit" [disabled]="busy() || !groupMemberToAdd">Lägg till medlem</button>
+                </form>
+              </section>
+            }
+          }
+          @if (groupMessage()) { <p role="status">{{ groupMessage() }}</p> }
+            </div>
+          </div>
+        </div>
+      }
+
+      @if (can('user:create')) {
+        <div [hidden]="adminPanel !== 'roles'">
+          <h2>Hantera roller</h2>
+          <div class="admin-split-layout">
+            <div class="admin-split-list-column">
+              <label class="admin-list-search"><input name="roleSearch" [(ngModel)]="adminListSearch.roles" aria-label="Sök roller" placeholder="Namn, Administratör, Beskrivning"></label>
+              <div class="table-wrap admin-split-list" role="region" aria-label="Roller" tabindex="0">
+                <table class="data-table admin-list-table">
+                  <thead><tr>@for (column of adminColumnsFor('roles'); track column.key) { <th scope="col">{{ column.label }}</th> }</tr></thead>
+                  <tbody>
+                    @for (role of visibleRoles(); track role.objectId) {
+                      <tr class="timetable-row" tabindex="0" [attr.aria-label]="'Öppna roll ' + role.objectName" [attr.aria-disabled]="busy()"
+                        (click)="selectRole(role)" (keydown.enter)="selectRole(role)" (keydown.space)="$event.preventDefault(); selectRole(role)">
+                        @for (column of adminColumnsFor('roles'); track column.key) { <td>{{ adminCellText('roles', role, column.key) }}</td> }
+                      </tr>
+                    } @empty { <tr><td class="empty-cell" [attr.colspan]="adminColumnsFor('roles').length">{{ rolesLoaded() ? 'Inga roller finns.' : 'Rollerna är inte inlästa.' }}</td></tr> }
+                  </tbody>
+                </table>
+              </div>
+            </div>
+            <div class="admin-split-editor">
+              @if (!selectedRole) {
+                <h3 class="user-form-title">Ny roll</h3>
+                <form class="editor relation-form" (ngSubmit)="createRole()">
+                  <label class="field-row"><span>Namn</span><input name="roleName" [(ngModel)]="roleForm.objectName" maxlength="128" required></label>
+                  <label class="field-row"><span>Administratör</span>
+                    <select name="roleAdministrator" [(ngModel)]="roleForm.administratorId" required>
+                      <option value="" disabled>Välj administratör</option>
+                      @for (user of roleUsers(); track user.id) { <option [value]="user.id">{{ roleUserLabel(user) }}</option> }
+                    </select>
+                  </label>
+                  <label class="field-row"><span>Beskrivning</span><textarea name="roleDescription" [(ngModel)]="roleForm.description"></textarea></label>
+                  <button class="button button-primary" type="submit" [disabled]="busy() || !roleForm.objectName.trim() || !roleForm.administratorId">Skapa roll</button>
+                </form>
+              } @else {
+                <div class="timetable-heading">
+                  <button class="button button-secondary" type="button" (click)="backToRoles()" [disabled]="busy()">Avbryt ändring</button>
+                  <h3>{{ selectedRole.objectName }}</h3>
+                </div>
+                <div class="value-list-tabs" role="tablist" aria-label="Roll">
+                  <button type="button" role="tab" [attr.aria-selected]="roleTab === 'properties'" (click)="roleTab = 'properties'">Egenskaper</button>
+                  <button type="button" role="tab" [attr.aria-selected]="roleTab === 'members'" (click)="roleTab = 'members'">Medlemmar</button>
+                </div>
+                @if (roleTab === 'properties') {
+                  <section role="tabpanel" aria-label="Egenskaper">
+                    <form class="editor relation-form" (ngSubmit)="saveRole()">
+                      <label class="field-row"><span>Administratör</span>
+                        <select name="editRoleAdministrator" [(ngModel)]="roleEditForm.administratorId" required>
+                          <option value="" disabled>Välj administratör</option>
+                          @for (user of roleUsers(); track user.id) { <option [value]="user.id">{{ roleUserLabel(user) }}</option> }
+                        </select>
+                      </label>
+                      <label class="field-row"><span>Beskrivning</span><textarea name="editRoleDescription" [(ngModel)]="roleEditForm.description"></textarea></label>
+                      <button class="button button-primary" type="submit" [disabled]="busy() || !roleEditForm.administratorId">Spara egenskaper</button>
+                    </form>
+                  </section>
+                } @else {
+                  <section class="member-admin-section" role="tabpanel" aria-label="Medlemmar">
+                    <div class="table-wrap member-table user-list" role="region" aria-label="Rollmedlemmar">
+                      <table class="data-table admin-list-table">
+                        <thead><tr>@for (column of adminColumnsFor('roleMembers'); track column.key) { <th scope="col">{{ column.label }}</th> }<th scope="col">Åtgärd</th></tr></thead>
+                        <tbody>
+                          @for (member of roleMembers(); track member.id) {
+                            <tr>@for (column of adminColumnsFor('roleMembers'); track column.key) { <td>{{ adminCellText('roleMembers', member, column.key) }}</td> }
+                              <td><button class="icon-button button-danger" type="button" (click)="removeRoleMember(member)" [disabled]="busy()" aria-label="Ta bort medlem" title="Ta bort medlem">×</button></td></tr>
+                          } @empty { <tr><td class="empty-cell" [attr.colspan]="adminColumnsFor('roleMembers').length + 1">Rollen har inga medlemmar.</td></tr> }
+                        </tbody>
+                      </table>
+                    </div>
+                    <form class="editor relation-form member-picker-form" (ngSubmit)="addRoleMember()">
+                      <label class="field-row member-picker-row"><span>Ny medlem</span>
+                        <select #roleMemberSelect name="roleMember" [value]="roleMemberToAdd" (change)="selectRoleMember(roleMemberSelect.value)" required>
+                          <option value="" disabled>Välj användare</option>
+                          @for (user of availableRoleMembers(); track user.id) { <option [value]="user.id">{{ roleUserLabel(user) }}</option> }
+                        </select>
+                      </label>
+                      <button class="button button-primary" type="submit" [disabled]="busy() || !roleMemberToAdd">Lägg till medlem</button>
+                    </form>
+                  </section>
+                }
+              }
+              @if (rolesMessage()) { <p role="status">{{ rolesMessage() }}</p> }
+            </div>
+          </div>
+        </div>
+      }
+
       @if (can('user:create')) {
         <div [hidden]="adminPanel !== 'users'">
           <h2>Hantera Användare</h2>
-          <div class="user-list" aria-label="Användare">
-            @for (user of users(); track user.id) {
-              <button type="button" class="user-list-item" [attr.aria-pressed]="selectedUser?.id === user.id"
-                (click)="selectUser(user)" [disabled]="busy()">
-                <strong>{{ user.username }}</strong><span>{{ user.roles.join(', ') || 'Ingen roll' }}</span>
-              </button>
-            } @empty { <p class="hint">{{ usersLoaded() ? 'Inga användare att visa.' : 'Användarlistan är inte inläst.' }}</p> }
+          <div class="admin-split-layout">
+          <div class="admin-split-list">
+          <label class="admin-list-search"><input name="userSearch" [(ngModel)]="userSearch"
+            aria-label="Sök namn, användarnamn eller roll" placeholder="Sök namn, användarnamn eller roll"></label>
+          <div class="table-wrap" role="region" aria-label="Användare">
+            <table class="data-table admin-list-table">
+              <thead><tr>@for (column of adminColumnsFor('users'); track column.key) {
+                <th scope="col" [attr.aria-sort]="tableSortAria('users', column.key)"><button class="table-sort" type="button" (click)="sortTable('users', column.key)">{{ column.label }} <span>{{ tableSortIndicator('users', column.key) }}</span></button></th>
+              }<th class="action-column" scope="col">Åtgärd</th></tr></thead>
+              <tbody>
+                @for (user of visibleUsers(); track user.id) {
+                  <tr [class.list-row-selected]="selectedUser?.id === user.id">
+                    @for (column of adminColumnsFor('users'); track column.key) {
+                      <td>@if (column.key === 'username') {
+                        <button type="button" class="user-list-item" [attr.aria-pressed]="selectedUser?.id === user.id"
+                          (click)="selectUser(user)" [disabled]="busy()"><strong>{{ adminCellText('users', user, column.key) }}</strong></button>
+                      } @else { {{ adminCellText('users', user, column.key) }} }</td>
+                    }
+                    <td class="action-column"><button class="icon-button button-danger" type="button"
+                      (click)="deleteListedUser(user)" [disabled]="busy() || user.username === username()"
+                      aria-label="Ta bort användare" title="Ta bort användare">×</button></td>
+                  </tr>
+                } @empty { <tr><td class="empty-cell" [attr.colspan]="adminColumnsFor('users').length + 1">{{ usersLoaded() ? (userSearch.trim() ? 'Inga användare matchar sökningen.' : 'Inga användare att visa.') : 'Användarlistan är inte inläst.' }}</td></tr> }
+              </tbody>
+            </table>
           </div>
-          <button class="button button-secondary" type="button" (click)="newUser()" [disabled]="busy()">Ny användare</button>
+          </div>
+          <div class="admin-split-editor">
+          @if (selectedUser) {
+            <button class="button button-secondary" type="button" (click)="newUser()" [disabled]="busy()">Avbryt ändring</button>
+          }
           <h3 class="user-form-title">{{ selectedUser ? 'Ändra användare' : 'Skapa användare' }}</h3>
           <form class="editor relation-form" (ngSubmit)="saveUser()">
             <label class="field-row"><span>Användarnamn</span><input name="newUsername" [(ngModel)]="newUsername" maxlength="50" required autocomplete="off"></label>
+            <label class="field-row"><span>Fullständigt namn</span><input name="newFullName" [(ngModel)]="newFullName" maxlength="45" autocomplete="name" required></label>
             <label class="field-row"><span>{{ selectedUser ? 'Nytt lösenord (valfritt)' : 'Lösenord' }}</span><input name="newPassword" type="password" [(ngModel)]="newPassword" minlength="8" maxlength="1024" [required]="!selectedUser" autocomplete="new-password"></label>
-            <fieldset class="user-roles">
-              <legend>Användarroller (minst en)</legend>
-              @for (role of availableRoles(); track role) {
-                <label><input #roleInput type="checkbox" [checked]="newUserRoles.includes(role)"
-                  [disabled]="!supportedUserRoles().includes(role) && !newUserRoles.includes(role)"
-                  (change)="toggleUserRole(role, roleInput.checked)"> {{ role }} @if (!supportedUserRoles().includes(role)) { (saknar definierade rättigheter) }</label>
-              } @empty { <p class="hint">Inga användarroller finns i värdelistan userRole.</p> }
-            </fieldset>
+            <label class="checkbox-field"><input name="newUserMustChangePassword" type="checkbox" [(ngModel)]="newUserMustChangePassword"><span>Måste byta lösenord vid första inloggning</span></label>
             <div class="actions">
               <button class="button button-primary" type="submit"
-                [disabled]="busy() || !newUsername.trim() || ((!selectedUser || newPassword.length > 0) && newPassword.length < 8) || newUserRoles.length === 0">{{ selectedUser ? 'Spara ändringar' : 'Skapa användare' }}</button>
-              @if (selectedUser) {
-                <button class="button button-danger" type="button" (click)="deleteUser()" [disabled]="busy() || selectedUser.username === username()">Ta bort användare</button>
-              }
+                [disabled]="busy() || !newUsername.trim() || !newFullName.trim() || ((!selectedUser || newPassword.length > 0) && newPassword.length < 8)">{{ selectedUser ? 'Spara ändringar' : 'Skapa användare' }}</button>
             </div>
             @if (userMessage()) { <p role="status">{{ userMessage() }}</p> }
           </form>
+
+          <details class="bulk-user-editor">
+            <summary>Skapa flera användare</summary>
+            <form class="editor relation-form" (ngSubmit)="saveBulkUsers()">
+              <label class="field-row"><span>Gemensamt standardlösenord</span><input name="bulkDefaultPassword" type="password" [(ngModel)]="bulkDefaultPassword" minlength="8" maxlength="1024" required autocomplete="new-password"></label>
+              <label class="field-row"><span>Lista</span><textarea name="bulkUsersText" [(ngModel)]="bulkUsersText" rows="8" required placeholder="användarnamn | fullständigt namn"></textarea></label>
+              <p class="hint">En rad per användare: användarnamn | fullständigt namn. Alla får standardlösenordet och måste byta det vid första inloggning.</p>
+              <button class="button button-primary" type="submit" [disabled]="busy() || bulkDefaultPassword.length < 8 || !bulkUsersText.trim()">Skapa användare</button>
+            </form>
+          </details>
+          </div>
+          </div>
         </div>
       }
+
+
       @if (can('value-list:manage')) {
         <div [hidden]="adminPanel !== 'valueLists'">
           <h2>Hantera värdelistor</h2>
-          <div class="user-list" aria-label="Värdelistor">
-            @for (list of listDefinitions(); track list.objectId) {
-              <button type="button" class="user-list-item" [attr.aria-pressed]="selectedValueList?.objectId === list.objectId"
-                (click)="selectValueList(list)" [disabled]="busy()">
-                <strong>{{ list.listName }}</strong><span>{{ list.listDescription }}</span>
-              </button>
-            } @empty { <p class="hint">{{ listDefinitionsLoaded() ? 'Inga värdelistor finns.' : 'Värdelistorna är inte inlästa.' }}</p> }
+          <div class="admin-split-layout">
+          <div class="admin-split-list-column">
+          <label class="admin-list-search"><input name="valueListDefinitionSearch" [(ngModel)]="adminListSearch.valueLists"
+            aria-label="Sök värdelistor" placeholder="Värdelista, Beskrivning"></label>
+          <div class="table-wrap admin-split-list" role="region" aria-label="Värdelistor">
+              <table class="data-table admin-list-table">
+                <thead><tr>@for (column of adminColumnsFor('valueLists'); track column.key) {
+                  <th scope="col" [attr.aria-sort]="tableSortAria('valueLists', column.key)"><button class="table-sort" type="button" (click)="sortTable('valueLists', column.key)">{{ column.label }} <span>{{ tableSortIndicator('valueLists', column.key) }}</span></button></th>
+                }</tr></thead>
+                <tbody>
+                  @for (list of visibleValueListDefinitions(); track list.objectId) {
+                      <tr [class.list-row-selected]="selectedValueList?.objectId === list.objectId">
+                        @for (column of adminColumnsFor('valueLists'); track column.key) {
+                          <td>@if (column.key === 'listName') {
+                            <button type="button" class="user-list-item" [attr.aria-pressed]="selectedValueList?.objectId === list.objectId"
+                              (click)="selectValueList(list)" [disabled]="busy()">{{ adminCellText('valueLists', list, column.key) }}</button>
+                          } @else { {{ adminCellText('valueLists', list, column.key) }} }</td>
+                        }
+                    </tr>
+                  } @empty { <tr><td class="empty-cell" [attr.colspan]="adminColumnsFor('valueLists').length">{{ adminListSearch.valueLists.trim() ? 'Inga värdelistor matchar sökningen.' : (listDefinitionsLoaded() ? 'Inga värdelistor finns.' : 'Värdelistorna är inte inlästa.') }}</td></tr> }
+                </tbody>
+              </table>
           </div>
-          <button class="button button-secondary" type="button" (click)="newValueList()" [disabled]="busy()">Ny värdelista</button>
-          <h3 class="user-form-title">{{ selectedValueList ? 'Ändra beskrivning' : 'Skapa värdelista' }}</h3>
-          <form class="editor relation-form" (ngSubmit)="saveValueList()">
-            <label class="field-row"><span>Listnamn</span><input name="listName" [(ngModel)]="listName" maxlength="100" [readonly]="!!selectedValueList" required></label>
-            <label class="field-row"><span>Beskrivning</span><input name="listDescription" [(ngModel)]="listDescription" maxlength="255"></label>
-            <button class="button button-primary" type="submit" [disabled]="busy() || !listName.trim()">{{ selectedValueList ? 'Spara beskrivning' : 'Skapa värdelista' }}</button>
-          </form>
-          @if (selectedValueList; as list) {
-            <h3>Värden</h3>
-            <ul class="value-list-values" aria-label="Värden">
-              @for (entry of list.values; track entry.objectId) {
-                <li>{{ entry.value }} @if (!entry.supported) { <span class="hint">(saknar definierade rättigheter och kan inte användas som roll)</span> }</li>
-              } @empty { <li class="hint">Listan har inga värden.</li> }
-            </ul>
-            @if (list.boundFields.length) { <p class="hint">Används av {{ list.boundFields.join(', ') }}. Värden får innehålla högst {{ list.maxValueLength }} tecken.</p> }
-            <form class="editor relation-form" (ngSubmit)="addListValue()">
-              <label class="field-row"><span>Nytt värde</span><input name="listValue" [(ngModel)]="listValue" [attr.maxlength]="list.maxValueLength" required></label>
-              <button class="button button-primary" type="submit" [disabled]="busy() || !listValue.trim()">Lägg till värde</button>
+              </div>
+          <div class="admin-split-editor">
+          <div class="value-list-picker-actions">
+            @if (selectedValueList) {
+              <button class="button button-secondary" type="button" (click)="newValueList()" [disabled]="busy()">Avbryt ändring</button>
+            }
+          </div>
+          @if (!selectedValueList) {
+            <h3 class="user-form-title">Skapa värdelista</h3>
+            <form class="editor relation-form" (ngSubmit)="saveValueList()">
+              <label class="field-row"><span>Listnamn</span><input name="listName" [(ngModel)]="listName" maxlength="100" required></label>
+              <label class="field-row"><span>Beskrivning</span><input name="listDescription" [(ngModel)]="listDescription" maxlength="255"></label>
+              <button class="button button-primary" type="submit" [disabled]="busy() || !listName.trim()">Skapa värdelista</button>
             </form>
           }
+          @if (selectedValueList; as list) {
+            <div class="value-list-detail">
+              <h3 class="value-list-title">Värdelista: {{ list.listName }}</h3>
+              <div class="value-list-tabs" role="tablist" aria-label="Värdelista">
+              <button type="button" role="tab" [attr.aria-selected]="valueListTab === 'values'" (click)="selectValueListTab('values')">Värden</button>
+              <button type="button" role="tab" [attr.aria-selected]="valueListTab === 'description'" (click)="selectValueListTab('description')">Egenskaper</button>
+            </div>
+            @if (valueListTab === 'values') {
+              <section role="tabpanel" aria-label="Värden">
+                <form class="value-list-search" (ngSubmit)="searchValueList()">
+                  <label for="value-list-search">Nyckel eller kort text</label>
+                  <input id="value-list-search" name="valueListSearch" [(ngModel)]="valueListSearchDraft" placeholder="Sök i nyckel och värde">
+                  <button class="button button-primary" type="submit" [disabled]="busy()">Sök</button>
+                </form>
+                <div class="table-wrap value-list-table-wrap" role="region" aria-label="Värden">
+                  <table class="value-list-table">
+                    <thead><tr>@for (column of adminColumnsFor('valueListValues'); track column.key) {
+                      <th scope="col" [attr.aria-sort]="valueListSortKey === column.key ? (valueListSortDirection === 'asc' ? 'ascending' : 'descending') : 'none'">
+                        <button class="value-list-sort" type="button" (click)="sortValueListBy(column.key === 'code' ? 'code' : 'value')">{{ column.label }} <span aria-hidden="true">{{ valueListSortKey === column.key ? (valueListSortDirection === 'asc' ? '↑' : '↓') : '↕' }}</span></button>
+                      </th>
+                    }</tr></thead>
+                    <tbody>
+                      @for (entry of visibleValueListValues(list); track entry.objectId) {
+                        <tr>@for (column of adminColumnsFor('valueListValues'); track column.key) {
+                          <td>{{ adminCellText('valueListValues', entry, column.key) }} @if (column.key === 'value' && !entry.supported) { <span class="hint">(saknar definierade rättigheter och kan inte användas som roll)</span> }</td>
+                        }</tr>
+                      } @empty {
+                        <tr><td class="empty-cell" [attr.colspan]="adminColumnsFor('valueListValues').length">{{ valueListSearch.trim() ? 'Inga värden matchar sökningen.' : 'Listan har inga värden.' }}</td></tr>
+                      }
+                    </tbody>
+                  </table>
+                </div>
+                @if (list.boundFields.length) { <p class="hint value-list-binding">Används av {{ list.boundFields.join(', ') }}. Koder får innehålla högst 128 tecken och värden högst {{ list.maxValueLength }} tecken.</p> }
+                <form class="editor relation-form" (ngSubmit)="addListValue()">
+                  <label class="field-row"><span>Ny kod</span><input name="listCode" [(ngModel)]="listCode" maxlength="128" required></label>
+                  <label class="field-row"><span>Nytt värde</span><input name="listValue" [(ngModel)]="listValue" [attr.maxlength]="list.maxValueLength" required></label>
+                  <button class="button button-primary" type="submit" [disabled]="busy() || !listCode.trim() || !listValue.trim()">Lägg till värde</button>
+                </form>
+              </section>
+            } @else {
+              <section role="tabpanel" aria-label="Beskrivning">
+                <h3 class="user-form-title">{{ list.listName }}</h3>
+                <form class="editor relation-form" (ngSubmit)="saveValueList()">
+                  <label class="field-row"><span>Listnamn</span><input name="listName" [(ngModel)]="listName" maxlength="100" readonly required></label>
+                  <label class="field-row"><span>Beskrivning</span><input name="listDescription" [(ngModel)]="listDescription" maxlength="255"></label>
+                  <button class="button button-primary" type="submit" [disabled]="busy()">Spara beskrivning</button>
+                  <button class="button button-danger" type="button" (click)="deleteValueList()" [disabled]="busy()">Ta bort värdelista</button>
+                </form>
+              </section>
+            }
+            </div>
+          }
           @if (valueListMessage()) { <p role="status">{{ valueListMessage() }}</p> }
+          </div>
+          </div>
         </div>
       }
     </section>
 
-    <section class="panel search-panel" aria-labelledby="search-title">
+    <section class="panel search-panel" aria-labelledby="search-title" [hidden]="!searchVisible() || conversationVisible()">
       <div class="panel-heading">
         <div><h2 id="search-title">Sök i Cassis</h2></div>
         @if (searched()) { <span class="count">{{ results().length }} träffar</span> }
@@ -184,33 +771,22 @@
         <p class="hint">Tabellen kan rullas i sidled för att visa alla kolumner.</p>
         <div class="table-wrap" role="region" aria-label="Sökresultat" tabindex="0">
           <table>
-            <thead><tr><th scope="col">object_typ</th><th scope="col">created</th><th scope="col">createdBy</th><th scope="col">diary_number</th><th scope="col">CaseSentence</th><th scope="col">name</th><th scope="col">recordType</th><th scope="col">documentType</th><th scope="col">filetype</th><th scope="col">filesize</th><th scope="col">filename</th><th scope="col">originalFilename</th></tr></thead>
+            <thead><tr>@for (column of adminColumnsFor('searchResults'); track column.key) {
+              <th scope="col" [attr.aria-sort]="tableSortAria('searchResults', column.key)"><button class="table-sort" type="button" (click)="sortTable('searchResults', column.key)">{{ column.label }} <span>{{ tableSortIndicator('searchResults', column.key) }}</span></button></th>
+            }</tr></thead>
             <tbody>
-              @for (result of results(); track result.objectId) {
-                <tr>
-                  <td><span class="type-badge">{{ result.objectType }}</span></td>
-                  <td>{{ result.created }}</td>
-                  <td>{{ result.createdBy }}</td>
-                  <td>
-                    @if (result.objectType === 'base_case') {
-                      <button class="result-link" type="button" (click)="selectResult(result)" [disabled]="busy() || editing">{{ result.diaryNumber || '(utan diarienummer)' }}</button>
-                    } @else { — }
-                  </td>
-                  <td>{{ result.caseSentence ?? '—' }}</td>
-                  <td>
-                    @if (result.objectType === 'base_record' || result.objectType === 'base_document') {
-                      <button class="result-link" type="button" (click)="selectResult(result)" [disabled]="busy() || editing">{{ result.name || '(utan namn)' }}</button>
-                    } @else { — }
-                  </td>
-                  <td>{{ result.recordType ?? '—' }}</td>
-                  <td>{{ result.documentType ?? '—' }}</td>
-                  <td>{{ result.filetype ?? '—' }}</td>
-                  <td>{{ result.filesize ?? '—' }}</td>
-                  <td>{{ result.filename ?? '—' }}</td>
-                  <td>{{ result.originalFilename ?? '—' }}</td>
+              @for (result of sortedTableRows('searchResults', results()); track result.objectId) {
+                <tr class="search-result-row result-link" tabindex="0"
+                  [attr.aria-disabled]="busy() || editing"
+                  [attr.aria-label]="'Öppna ' + (result.diaryNumber || result.name || result.originalFilename || result.objectType)"
+                  (click)="selectResult(result)" (keydown.enter)="selectResult(result)"
+                  (keydown.space)="$event.preventDefault(); selectResult(result)">
+                  @for (column of adminColumnsFor('searchResults'); track column.key) {
+                    <td>@if (column.key === 'objectType') { <span class="type-badge">{{ adminCellText('searchResults', result, column.key) }}</span> } @else { {{ adminCellText('searchResults', result, column.key) }} }</td>
+                  }
                 </tr>
               } @empty {
-                <tr><td class="empty-cell" colspan="12">Inga träffar. Prova en annan sökning.</td></tr>
+                <tr><td class="empty-cell" [attr.colspan]="adminColumnsFor('searchResults').length">Inga träffar. Prova en annan sökning.</td></tr>
               }
             </tbody>
           </table>
@@ -221,7 +797,7 @@
 
     </section>
 
-    <section class="panel" aria-labelledby="case-title">
+    <section class="panel" aria-labelledby="case-title" [hidden]="!!adminPanel || conversationVisible()">
       <div class="panel-heading">
         <div><h2 #caseTitle id="case-title" tabindex="-1">Ärende</h2></div>
         @if (caseMode === 'view') {
@@ -251,22 +827,31 @@
               </select>
             } @else { <input name="classification" [(ngModel)]="caseForm.classification" maxlength="8"> }
           </label>
-          @if (valueLists()['extraclass']; as values) {
-            <div class="field-row">
-              <span>extraclass</span>
-              <div>
-                <label>Välj värde
-                  <select #extraClassSelect (change)="addExtraClass(extraClassSelect)">
-                    <option value="">Välj värde</option>
-                    @for (value of values; track value) { <option [value]="value">{{ value }}</option> }
-                  </select>
-                </label>
-                @for (value of caseExtraValues; track $index; let i = $index) {
-                  <div class="actions">
-                    <span>{{ value }} @if (!values.includes(value)) { (finns inte i listan) }</span>
-                    <button class="button button-secondary" type="button" (click)="removeExtraClass(i)" [attr.aria-label]="'Ta bort ' + value">Ta bort</button>
-                  </div>
-                }
+          @if (isMultiValueAttribute('base_case', 'extraclass') && valueLists()['extraclass']; as values) {
+            <div class="extra-class-field">
+              <label class="extra-class-picker">
+                <span>extraclass</span>
+                <select #extraClassSelect aria-label="Välj extraklass" (change)="addExtraClass(extraClassSelect)">
+                  <option value="">Välj värde</option>
+                  @for (value of values; track value) { <option [value]="value">{{ value }}</option> }
+                </select>
+              </label>
+              <div class="table-wrap selected-value-list">
+                <table class="data-table">
+                  <thead><tr>@for (column of adminColumnsFor('extraClass'); track column.key) {
+                    <th scope="col" [attr.aria-sort]="tableSortAria('extraClass', column.key)"><button class="table-sort" type="button" (click)="sortTable('extraClass', column.key)">{{ column.label }} <span>{{ tableSortIndicator('extraClass', column.key) }}</span></button></th>
+                  }<th scope="col">Åtgärd</th></tr></thead>
+                  <tbody>
+                    @for (item of sortedCaseExtraValues(); track item.index; let i = $index) {
+                      <tr>
+                        @for (column of adminColumnsFor('extraClass'); track column.key) { <td>{{ adminCellText('extraClass', item, column.key) }} @if (!values.includes(item.value)) { (finns inte i listan) }</td> }
+                        <td><button class="button button-secondary" type="button" (click)="removeExtraClass(item.index)" [attr.aria-label]="'Ta bort ' + item.value">Ta bort</button></td>
+                      </tr>
+                    } @empty {
+                      <tr><td class="empty-cell" [attr.colspan]="adminColumnsFor('extraClass').length + 1">Inga valda värden.</td></tr>
+                    }
+                  </tbody>
+                </table>
               </div>
             </div>
           } @else {
@@ -291,7 +876,7 @@
       }
     </section>
 
-    <section class="panel" aria-labelledby="record-title">
+    <section class="panel" aria-labelledby="record-title" [hidden]="!!adminPanel || conversationVisible()">
       <div class="panel-heading">
         <div><h2 id="record-title">Handling</h2></div>
         @if (recordMode === 'view' && can('record:create')) {
@@ -330,22 +915,28 @@
       }
       @if (selectedCase() && caseRecords().length > 0) {
         <p class="record-list-heading">Handlingar i ärendet <span class="count">{{ caseRecords().length }}</span></p>
-        <div class="record-list">
-          @for (item of caseRecords(); track item.objectId) {
-            <article class="record-item">
-              <h3>
-                <button class="record-toggle" type="button" [id]="'record-toggle-' + item.objectId"
-                  [attr.aria-expanded]="openRecordIds().has(item.objectId)"
-                  [attr.aria-controls]="'record-content-' + item.objectId"
-                  (click)="toggleRecord(item)" [disabled]="busy() || editing">
-                  <span>{{ item.name || '(utan namn)' }}</span>
-                  <span class="record-toggle-meta">
-                    @if (item.caseId !== selectedCaseId()) { <span class="type-badge">Kopplad</span> }
-                    @if (item.recordType) { <span class="type-badge">{{ item.recordType }}</span> }
-                    <span class="record-toggle-icon" aria-hidden="true">{{ openRecordIds().has(item.objectId) ? '−' : '+' }}</span>
-                  </span>
-                </button>
-              </h3>
+        <div class="table-wrap record-list">
+          <table class="data-table record-list-table">
+            <thead><tr>@for (column of adminColumnsFor('records'); track column.key) {
+              <th scope="col" [attr.aria-sort]="tableSortAria('records', column.key)"><button class="table-sort" type="button" (click)="sortTable('records', column.key)">{{ column.label }} <span>{{ tableSortIndicator('records', column.key) }}</span></button></th>
+            }</tr></thead>
+            <tbody>
+          @for (item of sortedTableRows('records', caseRecords()); track item.objectId) {
+              <tr [class.list-row-selected]="openRecordIds().has(item.objectId)">
+                @for (column of adminColumnsFor('records'); track column.key) {
+                  <td>@if (column.key === 'name') {
+                    <button class="record-toggle" type="button" [id]="'record-toggle-' + item.objectId"
+                      [attr.aria-expanded]="openRecordIds().has(item.objectId)"
+                      [attr.aria-controls]="'record-content-' + item.objectId"
+                      (click)="toggleRecord(item)" [disabled]="busy() || editing">
+                      <span class="record-toggle-icon" aria-hidden="true">{{ openRecordIds().has(item.objectId) ? '−' : '+' }}</span>
+                      <span class="record-toggle-name">{{ adminCellText('records', item, column.key) }}</span>
+                    </button>
+                  } @else { {{ adminCellText('records', item, column.key) }} }</td>
+                }
+              </tr>
+              <tr class="record-detail-row" [hidden]="!openRecordIds().has(item.objectId)">
+                <td [attr.colspan]="adminColumnsFor('records').length">
               <div class="record-content" [id]="'record-content-' + item.objectId" role="region"
                 [attr.aria-labelledby]="'record-toggle-' + item.objectId" [hidden]="!openRecordIds().has(item.objectId)">
                 @if (openRecordIds().has(item.objectId)) {
@@ -361,12 +952,14 @@
                         }
                       </div>
                       <div class="table-wrap">
-                        <table [attr.aria-label]="'Dokument i ' + (item.name || 'handling')">
-                          <thead><tr><th scope="col">Namn</th><th scope="col">Dokumenttyp</th><th scope="col">Filtyp</th><th scope="col">Storlek (byte)</th><th scope="col">Åtgärder</th></tr></thead>
+                          <table [attr.aria-label]="'Dokument i ' + (item.name || 'handling')">
+                          <thead><tr>@for (column of adminColumnsFor('documents'); track column.key) {
+                            <th scope="col" [attr.aria-sort]="tableSortAria('documents-' + item.objectId, column.key)"><button class="table-sort" type="button" (click)="sortTable('documents-' + item.objectId, column.key)">{{ column.label }} <span>{{ tableSortIndicator('documents-' + item.objectId, column.key) }}</span></button></th>
+                          }<th scope="col">Åtgärder</th></tr></thead>
                           <tbody>
-                            @for (document of documentsFor(item.objectId); track document.objectId) {
+                            @for (document of sortedTableRows('documents-' + item.objectId, documentsFor(item.objectId)); track document.objectId) {
                               <tr (contextmenu)="showDocumentMenu($event, document)">
-                                <td>{{ document.name }}</td><td>{{ document.documentType }}</td><td>{{ document.filetype }}</td><td>{{ document.filesize }}</td>
+                                @for (column of adminColumnsFor('documents'); track column.key) { <td>{{ adminCellText('documents', document, column.key) }}</td> }
                                 <td><button class="document-menu-trigger" type="button" (click)="showDocumentMenu($event, document)"
                                   [disabled]="busy() || editing" [attr.aria-label]="'Åtgärder för ' + document.name"
                                   aria-haspopup="menu" [attr.aria-expanded]="documentMenu?.item?.objectId === document.objectId">⋯</button>
@@ -382,7 +975,7 @@
                                 </td>
                               </tr>
                             } @empty {
-                              <tr><td class="empty-cell" colspan="5">Inga dokument har importerats.</td></tr>
+                              <tr><td class="empty-cell" [attr.colspan]="adminColumnsFor('documents').length + 1">Inga dokument har importerats.</td></tr>
                             }
                           </tbody>
                         </table>
@@ -444,8 +1037,11 @@
                   }
                 }
               </div>
-            </article>
+                </td>
+              </tr>
           }
+            </tbody>
+          </table>
         </div>
       } @else if (selectedCase()) {
         <p class="empty-state">Ärendet har inga handlingar ännu.</p>
@@ -453,65 +1049,7 @@
         <p class="empty-state">Välj ett ärende eller en handling i sökresultatet.</p>
       }
     </section>
+    }
   }
   </main>
-  <aside class="metadata-sidebar conversation" aria-labelledby="conversation-title">
-    <h2 id="conversation-title">Ärendekonversation</h2>
-    @if (!username()) {
-      <p class="conversation-hint">Logga in för att se konversationen.</p>
-    } @else if (!selectedCase()) {
-      <p class="conversation-hint">Välj ett ärende för att se konversationen.</p>
-    } @else if (conversationForCaseId() !== selectedCaseId()) {
-      <p class="conversation-hint" role="status">Laddar konversationen…</p>
-    } @else {
-      @if (conversationError()) {
-        <p class="conversation-error" role="alert">{{ conversationError() }}</p>
-        <button class="button" type="button" (click)="loadConversation()" [disabled]="conversationLoading() || conversationSaving()">Försök igen</button>
-      }
-      @if (conversationLoading() && !conversationLoaded() && !conversationDraft.composing) {
-        <p class="conversation-hint" role="status">Laddar konversationen…</p>
-      } @else if (!conversationError() || conversationPosts().length || conversationDraft.composing) {
-        <div class="conversation-posts">
-          @for (post of conversationPosts(); track post.id) {
-            <article class="conversation-post">
-              <header class="conversation-post-header">
-                <strong>{{ post.authorName }}</strong>
-                <time>{{ (post.created.replace(' ', 'T') + 'Z') | date:'yyyy-MM-dd HH:mm' }}</time>
-              </header>
-              @if (conversationDraft.editingId === post.id) {
-                <form (ngSubmit)="saveConversationPost(true)">
-                  <textarea name="editPost" [(ngModel)]="conversationDraft.editingText" maxlength="4000" aria-label="Redigera inlägg" [disabled]="conversationSaving()" required></textarea>
-                  <div class="conversation-actions">
-                    <button class="button" type="submit" [disabled]="conversationSaving() || !conversationDraft.editingText.trim()">Spara</button>
-                    <button class="button" type="button" (click)="conversationDraft.editingId = ''; conversationDraft.editingText = ''" [disabled]="conversationSaving()">Avbryt</button>
-                  </div>
-                </form>
-              } @else {
-                <p class="conversation-text">{{ post.body }}</p>
-                @if (post.isOwn && can('case:update')) {
-                  <button class="button" type="button" (click)="editConversationPost(post)" [disabled]="conversationSaving()">Redigera</button>
-                }
-              }
-            </article>
-          }
-        </div>
-        @if (can('case:update')) {
-          @if (conversationDraft.composing) {
-            <form class="conversation-post" (ngSubmit)="saveConversationPost(false)">
-              <header class="conversation-post-header"><strong>{{ username() }}</strong></header>
-              <textarea name="newPost" [(ngModel)]="conversationDraft.newText" maxlength="4000" aria-label="Nytt inlägg" [disabled]="conversationSaving()" required></textarea>
-              <div class="conversation-actions">
-                <button class="button" type="submit" [disabled]="conversationSaving() || !conversationDraft.newText.trim()">Skicka</button>
-                <button class="button" type="button" (click)="conversationDraft.composing = false" [disabled]="conversationSaving()">Avbryt</button>
-              </div>
-            </form>
-          } @else {
-            <button class="button" type="button" (click)="conversationDraft.composing = true" [disabled]="conversationSaving()">{{ conversationPosts().length ? 'Nytt inlägg' : 'Skapa konversation' }}</button>
-          }
-        } @else if (!conversationPosts().length) {
-          <p class="conversation-hint">Inga inlägg ännu.</p>
-        }
-      }
-    }
-  </aside>
 </div>

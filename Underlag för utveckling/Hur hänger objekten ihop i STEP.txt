@@ -1,0 +1,119 @@
+Testärende i STEP-GK Testärende
+Ärendenummer:5.1.1-2026-803500
+
+Tabell: S_KP_CASE_SV
+OBJECT_NAME: 5.1.1-2026-803500 | 
+R_OBJECT_ID='08001bf68033b027'
+
+Relationer efter att ärendet skapats
+s_bca_bac_case_act	08001bf68033b027	08001bf68033b085 Ärende - Aktivitet
+s_bca_bac_case_act	08001bf68033b027	08001bf68033b079 Ärende - Aktivitet
+s_bca_bac_case_act	08001bf68033b027	08001bf68033b067 Ärende - Aktivitet
+s_bca_bcf_folder	08001bf68033b027	0b001bf68033b043  Ärende - Mapp
+s_bca_bcp_profile	08001bf68033b027	08001bf68033b029  Ärende - Ärendeprofil
+s_btf_bcp_profile  08001bf68033b029     08001bf68033b027  TimeTableFolder - Ärendeprofil
+s_bca_bfi_field	08001bf68033b027	08001bf68033b064 Ärende - Område
+s_bca_bfi_field	08001bf68033b027	08001bf68033b065 Ärende - Område
+s_bca_bfi_field	08001bf68033b027	08001bf68033b066 Ärende - Område
+
+Områden (Tabell M_BASE_FIELD SV)
+R_OBJECT_ID: 08001bf68033b067
+Object_Name: Fördela områden
+GROUP_NAME: s_anvandare
+M_PROCESS_STEP: Validation
+M_STATE: Distribution ongoing
+M_Distribution_Group: s_kp_o_licenser
+M_ROLE_T: Utredare
+M_TEMPLATE_ID:08001bf6801e3166 (Mallen ligger också i M_BASE_FIELD_SV)
+
+
+Områden (Tabell M_BASE_FIELD SV)
+R_OBJECT_ID: 08001bf68033b065
+Object_Name: Koordinering Beredning (KP)
+GROUP_NAME: s_anvandare
+M_PROCESS_STEP: Assessment
+M_STATE: Distribution ongoing
+M_Distribution_Group: s_kp_o_koordinering_kp
+M_ROLE_T: STEP-koordinator
+M_TEMPLATE_ID:08001bf680037472 (Mallen ligger också i M_BASE_FIELD_SV)
+
+Områden (Tabell M_BASE_FIELD SV)
+R_OBJECT_ID: 08001bf68033b066
+OBJECT_NAME: Avslut (KP)
+GROUP_NAME: s_anvandare
+M_PROCESS_STEP: Finalisation
+M_STATE: Awaiting distribution
+M_Distribution_Group: s_kp_o_koordinering_kp
+M_ROLE_T: STEP-koordinator
+M_TEMPLATE_ID:08001bf680037473 (Mallen ligger också i M_BASE_FIELD_SV)
+
+Alla värden kommer från mallen
+
+CASE PROFILE  (S_BASE_CASE_PROFILE_SV)
+R_OBJECT_ID: 08001bf68033b029
+OBJECT_NAME: CP:2020
+GROUP_NAME: s_anvandare
+M_CLASS_SUPTYPE1: CaseSubt1:2003 (KP-ansökan, mononationell, initialt del I)
+M_CLASS:  Class:71 (5.1.1)
+M_SECURITY_CLASS: RecSecClass:7
+CASE_PROFILE_TEMPLATE 08001bf6800f2a76   ligger i S_BASE_CASE_PROFILE_SV 
+
+
+Tidtabell: 
+Hur hänger TimeTableEntry och TimeTableFolder (Mallen) ihop
+I_FOLDER_ID i S_BASE_TIMETABLE_ENTRY_RV pekar på ett mallobjekt (0b001bf68033b044) nivå ett. Det Mall-objektet  ligger  i S_BASE_TIMETABLE_FOLD_SV
+via relationen "s_btf_btf_source" så hittas en annan mall (0b001bf680292927)
+Via relation "s_btf_bcp_profile" kan tidtabellsmall 0b001bf680292927 Koppas ihop med Ärendeprofilsmall 08001bf6800f2a76
+
+Alla tidtabellsrader får en direkt koppling till Ärendet.
+Via relationen s_bca_bte_tt_entry skapas relationer direkt mellan varje TidtabellsEntry och Ärendet
+
+
+Aktiviteter skapas via BPMS-motorns processer
+
+R_OBJECT_ID: 08001bf68033b067
+OBJECT_NAME: Fördela områden
+M_TASK_SUBJECT: Fördela områden
+M_STATE: Completed
+M_PERFORMER: s_kp_o_licenser -> Den som får uppgiften när den blir fördelad
+M_TYPE: Registration
+S_PROCESS_SYSTEM_NAME: s_p002_distribution_i
+M_PROCESS_STEP: Validation
+
+Via Relation s_bca_bac_case_act skapas en direkt relation med ärendet
+Via Relation bfi_bac_field_act skapas en koppling till område "08001bf68033b064"
+Via relationstyperna s_bte_bac_activity och s_bte_bac_int_act skapas ibland relationer till en tidtabellsaktivitet.
+
+
+R_OBJECT_ID: 08001bf68033b085
+OBJECT_NAME: Fördela Koordinering Beredning (KP)
+M_TASK_SUBJECT: Fördelning - Koordinering Beredning (KP)
+M_STATE: Unprocessed
+M_PERFORMER: s_kp_o_koordinering_kp
+M_TYPE: Distribution
+S_PROCESS_SYSTEM_NAME: s_p004_distribution_i
+M_PROCESS_STEP: Assessment
+
+Via Relation s_bca_bac_case_act skapas en direkt relation med ärendet
+Via Relation bfi_bac_field_act skapas en koppling till område "08001bf68033b065"
+Via relationstyperna s_bte_bac_activity och s_bte_bac_int_act skapas ibland relationer till en tidtabellsaktivitet.
+
+R_OBJECT_ID: 08001bf68033b079
+OBJECT_NAME: Fördela Lic Koordinering Validering
+M_TASK_SUBJECT: Fördelning - Lic Koordinering Validering
+M_STATE: Unprocessed
+M_PERFORMER: s_kp_o_licenser
+M_TYPE: Distribution
+S_PROCESS_SYSTEM_NAME: s_p004_distribution_i
+M_PROCESS_STEP: Validation
+
+Via Relation s_bca_bac_case_act skapas en direkt relation med ärendet
+Via Relation bfi_bac_field_act skapas en koppling till område "08001bf68033b064"
+Via relationstyperna s_bte_bac_activity och s_bte_bac_int_act skapas ibland relationer till en tidtabellsaktivitet.
+
+
+
+Performers
+De personer som blir tilldelade till områden som är kopplade till ärendet kan få aktiviteter tilldelade till sig.
+i det fallet sätts kolumnen M_PERFORMER på Aktiviteten till användarens namn. Det är alltså INTE en realation till ett objekt i tabellen BASE_PERFORMER av någon anledning.
+

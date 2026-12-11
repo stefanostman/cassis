@@ -5,30 +5,33 @@ const assert = require('node:assert/strict');
 const { randomUUID } = require('node:crypto');
 const pool = require('../src/db');
 const app = require('../src/server');
+const { attributeDefinitions } = require('../src/seed-attribute-definitions');
 
 test('authenticated API returns value lists and enforces them on case and record writes', async () => {
   const caseId = randomUUID();
   const recordId = randomUUID();
   const rows = [
-    { listName: 'classification', value: 'Ö' },
-    { listName: 'classification', value: 'A' },
-    { listName: 'extraClass', value: 'ett' },
-    { listName: 'recordType', value: 'Brev' },
+    { listName: 'classification', code: 'O', value: 'Ö' },
+    { listName: 'classification', code: 'A', value: 'A' },
+    { listName: 'extraClass', code: 'ETT', value: 'ett' },
+    { listName: 'recordType', code: 'BREV', value: 'Brev' },
   ];
-  const references = [
-    { TABLE_NAME: 'base_case', COLUMN_NAME: 'classification_ValueList', COLUMN_DEFAULT: 'classification' },
-    { TABLE_NAME: 'base_case', COLUMN_NAME: 'extraclass_ValueList', COLUMN_DEFAULT: 'extraClass' },
-    { TABLE_NAME: 'case_extraclass', COLUMN_NAME: 'value_ValueList', COLUMN_DEFAULT: 'extraClass' },
-    { TABLE_NAME: 'base_record', COLUMN_NAME: 'recordType_ValueList', COLUMN_DEFAULT: 'recordType' },
-    { TABLE_NAME: 'base_document', COLUMN_NAME: 'documentType_ValueList', COLUMN_DEFAULT: 'documentType' },
-  ];
+  const metadataRows = attributeDefinitions.map((definition) => ({
+    ...definition,
+    isMultiValue: definition.isMultiValue ? 1 : 0,
+    isRequired: definition.isRequired ? 1 : 0,
+  }));
   let writes = 0;
   const originalExecute = pool.execute;
   const originalGetConnection = pool.getConnection;
   pool.execute = async (sql) => {
     if (sql.includes('FROM cassis_sessions')) return [[{ id: 'user-id', username: 'test' }]];
-    if (sql.includes('FROM cassis_user_roles')) return [[{ value: 'admin' }]];
-    if (sql.includes('FROM information_schema.COLUMNS')) return [references];
+    if (sql.includes('FROM cassis_role_permissions')) {
+      if (sql.includes("permission = 'web:read'")) return [[]];
+      return [[{ permission: 'read' }, { permission: 'case:create' }, { permission: 'case:update' }, { permission: 'case:delete' }, { permission: 'record:create' }, { permission: 'record:update' }, { permission: 'record:delete' }]];
+    }
+    if (sql.includes('FROM cassis_relations r') && sql.includes('JOIN cassis_roles cr')) return [[{ value: 'admin' }]];
+    if (sql.includes('FROM cassis_attribute_definitions')) return [metadataRows];
     if (sql.includes('FROM cassis_valuelists')) return [rows];
     if (sql.includes('FROM base_case c')) return [[{ objectId: caseId }]];
     if (sql.includes('FROM case_extraclass')) return [[]];
@@ -41,7 +44,7 @@ test('authenticated API returns value lists and enforces them on case and record
     rollback: async () => {},
     release: () => {},
     execute: async (sql, params) => {
-      if (sql.includes('FROM information_schema.COLUMNS')) return [references];
+      if (sql.includes('FROM cassis_attribute_definitions')) return [metadataRows];
       if (sql.includes('FROM cassis_valuelists')) return [rows.filter((row) => params.includes(row.listName))];
       if (sql.includes('FROM cassis_objects')) return [[{ objectId: params[0] }]];
       if (sql.includes('SELECT sourceId FROM cassis_relations')) return [[{ sourceId: caseId }]];
@@ -71,7 +74,29 @@ test('authenticated API returns value lists and enforces them on case and record
       base_case: { classification: 'classification', extraclass: 'extraClass' },
       base_record: { recordType: 'recordType' },
       base_document: { documentType: 'documentType' },
+      cassis_field_templates: { roleCode: 'fieldRole', processStep: 'processStep' },
+      base_field: { fieldRoleCode: 'fieldRole' },
+      cassis_timetableentry_templates: {
+        roleCode: 'swedenRole', externalCategory: 'externalCategory', timeTableActivityKeyCode: 'timeTableActivity',
+        timetableActivityTypeCode: 'timeTableActivityType',
+      },
+      base_timetableentry: {
+        roleCode: 'swedenRole', timeTableActivityKeyCode: 'timeTableActivity',
+        timetableActivityTypeCode: 'timeTableActivityType',
+      },
+      cassis_caseprofile_templates: {
+        subtype1Code: 'subtype1', classCode: 'classification', securityClassCode: 'securityClass',
+      },
+      base_caseprofile: {
+        subtype1Code: 'subtype1', classCode: 'classification', securityClassCode: 'securityClass',
+      },
+      base_activity: { fieldRole: 'fieldRole' },
     });
+    const metadata = await request('/attribute-definitions');
+    assert.equal(metadata.status, 200);
+    assert.equal(metadata.body.find((item) => item.objectType === 'base_case' && item.attributeName === 'extraclass').isMultiValue, true);
+    assert.equal(metadata.body.find((item) => item.objectType === 'cassis_timetableentry_templates'
+      && item.attributeName === 'externalCategory').valueListName, 'externalCategory');
     const caseData = { diaryNumber: '1', classification: 'A', caseSentence: 'Ärende', extraclass: ['ett'] };
     const recordData = { caseId, name: 'Handling', description: '', recordType: 'Brev' };
     for (const [path, method, data] of [

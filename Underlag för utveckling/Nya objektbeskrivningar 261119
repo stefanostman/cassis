@@ -1,0 +1,144 @@
+
+Objectname: cassis_field_templates
+Attributes:[
+object_name:VARCHAR2(256 BYTE)
+description:VARCHAR2(256 BYTE)
+isDelayed:NUMBER(1,0)
+performerGroup:	VARCHAR2(64 BYTE)
+processStep:VARCHAR2(64 BYTE)
+state:VARCHAR2(64 BYTE)
+isBlockingDistribution:NUMBER(1,0)
+roleCode:VARCHAR2(128 BYTE) -> valueList fieldRole
+isBlockingProcessing:NUMBER(1,0)
+distributionGroup:VARCHAR2(64 BYTE)
+]
+
+Objectname: base_field
+Attributes:[
+    description:VARCHAR2(256 BYTE)
+    isDelayed:NUMBER(1,0)
+    performerGroup:VARCHAR2(64 BYTE)
+    processStep:VARCHAR2(64 BYTE)
+    state:VARCHAR2(64 BYTE)
+    isBlockingDistribution:NUMBER(1,0)
+    fieldRoleCode:VARCHAR2(128 BYTE) -> valueList fieldRole
+    fieldRoleText:VARCHAR2(128 BYTE)
+    isBlockingProcessing:NUMBER(1,0)
+    distributionGroup:VARCHAR2(128 BYTE)
+    templateId:CHAR(36)
+    templateName: VARCHAR2(128 BYTE)
+]
+
+Objectname: base_performer
+Attributes:[
+    fullName:VARCHAR(128 BYTE) 
+    startDate: DATE
+    eMail: VARCHAR(128)
+    state: VARCHAR(64)
+    isSupervisor:NUMBER(1,0)
+    userName:VARCHAR(128)
+    endDate:DATE  
+]
+
+Objectname: cassis_timetables
+Attributes:[
+    object_nameVARCHAR2(128 BYTE)
+    description:VARCHAR2(256 BYTE)
+    owner:VARCHAR(128)
+    fromDate:DATE
+    toDate:DATE
+]
+
+Objectname cassis_timetableentry_templates
+Attributes:[
+    objectName:VARCHAR2(256 BYTE)
+    description:VARCHAR2(128 BYTE)
+    owner:VARCHAR(128)
+    fromDate:DATE
+    toDate:DATE
+    externalId: VARCHAR(36)
+    sortOrder:Integer   
+    isExternallyControlled: NUMBER(1,0)
+    direction
+    numberOfDays:NUMBER(10)
+    level:NUMBER(10)
+    roleCode:VARCHAR2(128 BYTE) -> valueList swedenRole
+    type:VARCHAR2(128 BYTE)
+    subtemplateAnchor:VARCHAR2(128 BYTE)
+    timeTableActivityKeyCode:VARCHAR2(128 BYTE) -> valueList timeTableActivity
+    timetableActivityTypeCode:VARCHAR2(128 BYTE) -> valueList timeTableActivityType
+]
+
+Objectname: base_timetableentry
+Attributes:[
+    objectName:VARCHAR2(256 BYTE)
+    description:VARCHAR2(256 BYTE)
+    owner:VARCHAR(256)
+    fromDate:DATE
+    toDate:DATE
+    externalId: VARCHAR(36)
+    sortOrder:Integer   
+    isExternallyControlled: NUMBER(1,0)
+    direction
+    numberOfDays:NUMBER(10)
+    level:NUMBER(10)
+    roleCode:VARCHAR2(128 BYTE) -> valueList swedenRole
+    roleText:VARCHAR2(128 BYTE)
+    type:VARCHAR2(128 BYTE)
+    subtemplateAnchor:VARCHAR2(128 BYTE)
+    timeTableActivityKeyCode:VARCHAR2(128 BYTE) -> valueList timeTableActivity
+    timeTableActivityKeyText
+    timetableActivityTypeCode:VARCHAR2(128 BYTE) -> valueList timeTableActivityType
+    timeTableActivityTypeText:VARCHAR2(128 BYTE)
+    timetableId:VARCHAR(36)
+    timeTableName:VARCHAR2(128 BYTE)
+]
+
+Objectname: cassis_caseprofile_templates
+Attributes:[
+    objectName: VARCHAR2(128 BYTE)
+    owner: VARCHAR2(128 BYTE)
+    subtype1Code: VARCHAR2(128 BYTE) -> valueList subtype1
+    classCode: VARCHAR2(128 BYTE) -> valueList classification
+    caseSentence: VARCHAR2(128 BYTE)
+    startTiming:NUMBER(1,0)
+    securityClassCode: VARCHAR2(128 BYTE) -> valueList securityClassCode
+    applyWinterClockStop:NUMBER(1,0) 
+]
+
+Objectname: base_caseprofile
+Attributes:[
+    objectName: VARCHAR2(128 BYTE)
+    owner: VARCHAR2(128 BYTE)
+    subtype1Code: VARCHAR2(128 BYTE) -> valueList subtype1
+    subtype1Text:VARCHAR2(128 BYTE)
+    classCode: VARCHAR2(128 BYTE) -> valueList classification
+    classText:VARCHAR2(128 BYTE)
+    caseSentence: VARCHAR2(128 BYTE)
+    startTiming:NUMBER(1,0)
+    securityClassCode: VARCHAR2(128 BYTE) -> valueList securityClass
+    securityClassText:VARCHAR2(128 BYTE)
+    applyWinterClockStop:NUMBER(1,0) 
+    caseProfileTemplateId: VARCHAR(36)
+    caseProfileTemplateName: VARCHAR2(128 BYTE)
+]
+
+
+Objectname: base_activity
+Attributes:[
+    objectName: VARCHAR2(128 BYTE)
+    owner: VARCHAR2(128 BYTE)
+    taskSubjekt: VARCHAR2(128 BYTE)
+    correlationId: VARCHAR2(128 BYTE)
+    state: VARCHAR2(128 BYTE)
+    sender: VARCHAR2(128 BYTE)
+    performer: VARCHAR2(128 BYTE)
+    type: VARCHAR2(128 BYTE)
+    processSystemName: VARCHAR2(128 BYTE)
+    workflowSupervisor: VARCHAR2(128 BYTE)
+    sentDate: DATE
+    plannedDate: DATE
+    actualDate: DATE
+    processStep: VARCHAR2(128 BYTE)
+    fieldRole: VARCHAR2(128 BYTE) -> valueList fieldRole
+]

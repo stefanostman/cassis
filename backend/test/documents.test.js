@@ -21,8 +21,17 @@ test('imports documents, validates uploads and protects their parent records', a
   let userId;
   let server;
   const originalPermissions = rolePermissions.Beslutsfattare;
+  let beslutsfattareRoleId;
+  async function setBeslutsfattarePermissions(permissions) {
+    await pool.execute('DELETE FROM cassis_role_permissions WHERE roleId = ?', [beslutsfattareRoleId]);
+    for (const permission of permissions) {
+      await pool.execute('INSERT INTO cassis_role_permissions (roleId, permission) VALUES (?, ?)', [beslutsfattareRoleId, permission]);
+    }
+  }
   try {
     const user = await createUser(pool, username, password, ['Beslutsfattare']);
+    const [beslutsfattareRoles] = await pool.execute("SELECT object_id FROM cassis_roles WHERE object_name = 'Beslutsfattare'");
+    beslutsfattareRoleId = beslutsfattareRoles[0].object_id;
     userId = user.id;
     const connection = await pool.getConnection();
     try {
@@ -38,8 +47,8 @@ test('imports documents, validates uploads and protects their parent records', a
       await connection.execute('INSERT INTO base_record (objectId, name, description, recordType) VALUES (?, ?, ?, ?)',
         [recordId, 'Handling', '', '']);
       await createParentRelation(connection, caseId, recordId);
-      await connection.execute('INSERT INTO cassis_valuelistelements (objectId, listId, value) VALUES (?, ?, ?)',
-        [roleElementId, list.objectId, documentType]);
+      await connection.execute('INSERT INTO cassis_valuelistelements (objectId, listId, code, value) VALUES (?, ?, ?, ?)',
+        [roleElementId, list.objectId, documentType, documentType]);
       await connection.commit();
     } catch (error) {
       await connection.rollback();
@@ -76,9 +85,9 @@ test('imports documents, validates uploads and protects their parent records', a
     assert.equal((await request(`/records/${recordId}/documents`, 'POST', form('fil.pdf', 'data', 'okänd'))).status, 400);
     assert.equal((await request(`/records/${randomUUID()}/documents`, 'POST', form('fil.pdf', 'data'))).status, 404);
     assert.equal((await request(`/records/${recordId}/documents`, 'POST', form(`${'a'.repeat(252)}.pdf`, 'data'))).status, 400);
-    rolePermissions.Beslutsfattare = ['read'];
+    await setBeslutsfattarePermissions(['read']);
     assert.equal((await request(`/records/${recordId}/documents`, 'POST', form('fil.pdf', 'data'))).status, 403);
-    rolePermissions.Beslutsfattare = originalPermissions;
+    await setBeslutsfattarePermissions(originalPermissions);
 
     const originalFilename = 'räkning 📄.PDF';
     const result = await request(`/records/${recordId}/documents`, 'POST', form(originalFilename, 'filinnehåll'));
@@ -124,14 +133,14 @@ test('imports documents, validates uploads and protects their parent records', a
     assert.equal((await request(`/records/${recordId}/documents`, 'POST',
       form('large.pdf', new Uint8Array(maxSize + 1)))).status, 413);
 
-    rolePermissions.Beslutsfattare = [...originalPermissions, 'case:delete', 'record:delete'];
+    await setBeslutsfattarePermissions([...originalPermissions, 'case:delete', 'record:delete']);
     assert.equal((await request(`/records/${recordId}`, 'DELETE')).status, 409);
     assert.equal((await request(`/cases/${caseId}`, 'DELETE')).status, 409);
     assert.ok((await request('/documents')).body.some((item) => item.objectId === result.body.objectId));
-    rolePermissions.Beslutsfattare = ['read'];
+    await setBeslutsfattarePermissions(['read']);
     assert.equal((await request(`/documents/${result.body.objectId}`, 'PUT', JSON.stringify({ name: 'Ändrat' }))).status, 403);
     assert.equal((await request(`/documents/${result.body.objectId}`, 'DELETE')).status, 403);
-    rolePermissions.Beslutsfattare = originalPermissions;
+    await setBeslutsfattarePermissions(originalPermissions);
     assert.equal((await request(`/documents/${result.body.objectId}`, 'PUT', JSON.stringify({ name: 'Ändrat', filename: 'annat.pdf' }))).status, 400);
     assert.equal((await request(`/documents/${result.body.objectId}`, 'PUT', JSON.stringify({ name: '  ' }))).status, 400);
     const updated = await request(`/documents/${result.body.objectId}`, 'PUT', JSON.stringify({ name: 'Ändrat namn' }));
@@ -198,15 +207,17 @@ test('imports documents, validates uploads and protects their parent records', a
     }
     assert.equal((await request(`/documents/${result.body.objectId}`, 'DELETE')).status, 404);
     assert.equal((await request(`/search?q=${encodeURIComponent(originalFilename)}`)).body.some((item) => item.objectId === result.body.objectId), false);
-    rolePermissions.Beslutsfattare = [...originalPermissions, 'case:delete', 'record:delete'];
+    await setBeslutsfattarePermissions([...originalPermissions, 'case:delete', 'record:delete']);
     assert.equal((await request(`/records/${recordId}`, 'DELETE')).status, 204);
   } finally {
-    rolePermissions.Beslutsfattare = originalPermissions;
+    if (beslutsfattareRoleId) await setBeslutsfattarePermissions(originalPermissions);
     if (server) await new Promise((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
     for (const document of storedDocuments) {
       await pool.execute('DELETE FROM cassis_objects WHERE objectId = ?', [document.objectId]);
       await fs.unlink(path.resolve(__dirname, '..', '..', 'importerade dokument', document.filename));
     }
+    await pool.execute('DELETE FROM base_document WHERE recordId = ?', [recordId]);
+    await pool.execute('DELETE FROM base_record WHERE objectId = ?', [recordId]);
     await pool.execute('DELETE FROM cassis_objects WHERE objectId IN (?, ?, ?)', [recordId, caseId, roleElementId]);
     if (userId) await pool.execute('DELETE FROM cassis_users WHERE id = ?', [userId]);
     await pool.end();

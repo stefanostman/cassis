@@ -21,8 +21,463 @@ tags:
   - name: Dokument
   - name: Relationer
   - name: Värdelistor
+  - name: Tidtabeller
+  - name: Grupper
+  - name: Områdesmallar
   - name: Sök
 paths:
+  /timetables:
+    get:
+      tags: [Tidtabeller]
+      summary: Lista tidtabeller
+      description: Kräver administratörsbehörighet.
+      responses:
+        '200':
+          description: Tidtabeller
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Timetable'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+    post:
+      tags: [Tidtabeller]
+      summary: Skapa tidtabell
+      description: Kräver administratörsbehörighet. Slutdatum är valfritt; om det anges måste det vara samma som eller senare än startdatum.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TimetableInput'
+      responses:
+        '201':
+          description: Tidtabellen har skapats
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Timetable'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+  /timetables/{id}:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    put:
+      tags: [Tidtabeller]
+      summary: Uppdatera tidtabell
+      description: Kräver administratörsbehörighet. Aktiviteternas namnkopior uppdateras när namnet ändras.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TimetableInput'
+      responses:
+        '200':
+          description: Uppdaterad tidtabell
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Timetable'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+    delete:
+      tags: [Tidtabeller]
+      summary: Ta bort tidtabell
+      description: Kräver administratörsbehörighet. Tidtabeller med aktivitetsmallar kan inte tas bort.
+      responses:
+        '204':
+          description: Tidtabellen har tagits bort
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+  /timetables/{id}/entries:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    get:
+      tags: [Tidtabeller]
+      summary: Lista tidtabellens aktiviteter
+      description: Kräver administratörsbehörighet.
+      responses:
+        '200':
+          description: Aktiviteter sorterade efter sorteringsordning och objekt-ID
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/TimetableActivity'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+    post:
+      tags: [Tidtabeller]
+      summary: Skapa en aktivitet i tidtabellen
+      description: Kräver administratörsbehörighet. Kodfälten måste vara befintliga koder i sina respektive värdelistor.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TimetableActivityInput'
+      responses:
+        '201':
+          description: Aktiviteten har skapats
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TimetableActivity'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /timetables/{id}/entries/{entryId}:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        description: Tidtabellens objekt-ID.
+        schema:
+          $ref: '#/components/schemas/Uuid'
+      - name: entryId
+        in: path
+        required: true
+        description: Aktivitetens objekt-ID.
+        schema:
+          $ref: '#/components/schemas/Uuid'
+    put:
+      tags: [Tidtabeller]
+      summary: Uppdatera en tidtabellsaktivitet
+      description: Kräver administratörsbehörighet. Aktiviteten måste tillhöra tidtabellen i sökvägen.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TimetableActivityInput'
+      responses:
+        '200':
+          description: Uppdaterad aktivitet
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TimetableActivity'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /groups/users:
+    get:
+      tags: [Grupper]
+      summary: Lista valbara gruppadministratörer och medlemmar
+      description: Kräver `group:manage`.
+      responses:
+        '200':
+          description: Användare med ID, användarnamn och fullständigt namn
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/GroupUser'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+  /groups:
+    get:
+      tags: [Grupper]
+      summary: Lista grupper
+      description: Kräver `group:manage`.
+      responses:
+        '200':
+          description: Grupper sorterade efter namn
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Group'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+    post:
+      tags: [Grupper]
+      summary: Skapa grupp
+      description: Kräver `group:manage`. Gruppnamnet är högst 100 tecken.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/GroupCreateInput'
+      responses:
+        '201':
+          description: Gruppen har skapats
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Group'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /groups/{id}:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    put:
+      tags: [Grupper]
+      summary: Ändra gruppens administratör och beskrivning
+      description: Kräver `group:manage`. Gruppnamnet kan inte ändras.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/GroupUpdateInput'
+      responses:
+        '200':
+          description: Gruppen har uppdaterats
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Group'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+    delete:
+      tags: [Grupper]
+      summary: Ta bort grupp
+      description: Kräver `group:manage`. Grupper med medlemmar eller befintliga fältkopplingar kan inte tas bort.
+      responses:
+        '204':
+          description: Gruppen har tagits bort
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+  /groups/{id}/members:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    get:
+      tags: [Grupper]
+      summary: Lista gruppmedlemmar
+      description: Kräver `group:manage`.
+      responses:
+        '200':
+          description: Gruppmedlemmar sorterade efter namn
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/GroupUser'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+    post:
+      tags: [Grupper]
+      summary: Lägg till gruppmedlem
+      description: Kräver `group:manage`. En användare får bara förekomma en gång per grupp.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/GroupMemberInput'
+      responses:
+        '201':
+          description: Medlemmen har lagts till
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GroupUser'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+  /groups/{id}/members/{userId}:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+      - name: userId
+        in: path
+        required: true
+        schema:
+          $ref: '#/components/schemas/Uuid'
+    delete:
+      tags: [Grupper]
+      summary: Ta bort gruppmedlem
+      description: Kräver `group:manage`.
+      responses:
+        '204':
+          description: Medlemskapet har tagits bort
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /field-templates:
+    get:
+      tags: [Områdesmallar]
+      summary: Lista områdesmallar
+      description: Kräver `field-template:manage`.
+      responses:
+        '200':
+          description: Områdesmallar med områdesrollens värde och distributionsgruppens namn
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/FieldTemplate'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+    post:
+      tags: [Områdesmallar]
+      summary: Skapa områdesmall
+      description: Kräver `field-template:manage`. roleCode ska vara ett värde från fieldRole; distributionGroup ska vara ett gruppobjekts-ID.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/FieldTemplateInput'
+      responses:
+        '201':
+          description: Områdesmallen har skapats
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FieldTemplate'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /field-templates/{id}:
+    parameters:
+      - $ref: '#/components/parameters/Id'
+    put:
+      tags: [Områdesmallar]
+      summary: Uppdatera områdesmall
+      description: Kräver `field-template:manage`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/FieldTemplateInput'
+      responses:
+        '200':
+          description: Områdesmallen har uppdaterats
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FieldTemplate'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+    delete:
+      tags: [Områdesmallar]
+      summary: Ta bort områdesmall
+      description: Kräver `field-template:manage`. En områdesmall som används av befintliga fält kan inte tas bort.
+      responses:
+        '204':
+          description: Områdesmallen har tagits bort
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          description: Områdesmallen används av befintliga fält
+  /timetable-stewards:
+    get:
+      tags: [Tidtabeller]
+      summary: Lista administratörers fullständiga namn
+      description: Kräver administratörsbehörighet. Endast ifyllda fullständiga namn ingår.
+      responses:
+        '200':
+          description: Fullständiga namn för administratörer
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: string
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
   /health:
     get:
       tags: [System]
@@ -819,6 +1274,134 @@ paths:
           $ref: '#/components/responses/Forbidden'
         '500':
           $ref: '#/components/responses/InternalError'
+  /attribute-definitions:
+    get:
+      tags: [Värdelistor]
+      summary: Lista metadata för attribut
+      description: Kräver läsbehörighet. Returnerar definierad typ, lagringsplats, värdelista och validering för attribut.
+      responses:
+        '200':
+          description: Attributdefinitioner sorterade efter objekttyp och attributnamn
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/AttributeDefinition'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '500':
+          $ref: '#/components/responses/InternalError'
+  /attribute-presentations:
+    get:
+      tags: [Tidtabeller]
+      summary: Lista attributpresentationer för en vy
+      description: Kräver `timetable:manage`. Presentationerna är sorterade efter displayOrder och attributnamn.
+      parameters:
+        - name: objectType
+          in: query
+          required: true
+          schema:
+            type: string
+        - name: viewKey
+          in: query
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Attributordning, synlighet och etiketter för den efterfrågade vyn
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: object
+                  required: [objectType, attributeName, viewKey, displayOrder, isVisible, label]
+                  properties:
+                    objectType:
+                      type: string
+                    attributeName:
+                      type: string
+                    viewKey:
+                      type: string
+                    displayOrder:
+                      type: integer
+                    isVisible:
+                      type: boolean
+                    sectionKey:
+                      type: string
+                      nullable: true
+                    sectionLabel:
+                      type: string
+                      nullable: true
+                    labelOverride:
+                      type: string
+                      nullable: true
+                    label:
+                      type: string
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '500':
+          $ref: '#/components/responses/InternalError'
+  /attribute-presentations:
+    get:
+      tags: [Administration]
+      summary: Lista kolumnpresentationer för en vy
+      description: Kräver läsbehörighet. Returnerar synlighet, ordning och etikett för objekttypen och vyn.
+      parameters:
+        - name: objectType
+          in: query
+          required: true
+          schema:
+            type: string
+        - name: viewKey
+          in: query
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Kolumnpresentationer sorterade efter displayOrder
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: object
+                  required: [objectType, attributeName, viewKey, displayOrder, isVisible, label]
+                  properties:
+                    objectType:
+                      type: string
+                    attributeName:
+                      type: string
+                    viewKey:
+                      type: string
+                    displayOrder:
+                      type: integer
+                    isVisible:
+                      type: boolean
+                    sectionKey:
+                      type: string
+                      nullable: true
+                    sectionLabel:
+                      type: string
+                      nullable: true
+                    labelOverride:
+                      type: string
+                      nullable: true
+                    label:
+                      type: string
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '500':
+          $ref: '#/components/responses/InternalError'
   /value-list-definitions:
     get:
       tags: [Värdelistor]
@@ -896,6 +1479,21 @@ paths:
           $ref: '#/components/responses/NotFound'
         '500':
           $ref: '#/components/responses/InternalError'
+    delete:
+      tags: [Värdelistor]
+      summary: Ta bort värdelista
+      description: Värdelistor som används av fält eller tilldelade användarroller kan inte tas bort.
+      responses:
+        '204':
+          description: Värdelistan och dess oanvända värden har tagits bort
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
   /value-list-definitions/{id}/values:
     parameters:
       - $ref: '#/components/parameters/Id'
@@ -903,8 +1501,8 @@ paths:
       tags: [Värdelistor]
       summary: Lägg till ett värde
       description: |
-        Kräver `value-list:manage` (admin). Värdets maximala längd styrs av
-        listans kopplade fält. Ett nytt värde i userRole kan inte tilldelas
+        Kräver `value-list:manage` (admin). Code får vara högst 128 tecken.
+        Värdets maximala längd styrs av listans kopplade fält. Ett nytt värde i userRole kan inte tilldelas
         förrän rollen och dess rättigheter har definierats i koden.
         Det första värdet aktiverar validering mot en fältkopplad lista.
       requestBody:
@@ -1086,6 +1684,163 @@ components:
       type: string
       format: uuid
       example: 78fac016-c2f1-4d40-829f-88c3e451ce20
+    TimetableInput:
+      type: object
+      required: [object_name, description, owner, fromDate, isSubtemplate, dataSteward, dataResponsible]
+      properties:
+        object_name:
+          type: string
+          minLength: 1
+          maxLength: 128
+        description:
+          type: string
+          maxLength: 256
+        owner:
+          type: string
+          minLength: 1
+          maxLength: 128
+        fromDate:
+          type: string
+          format: date
+        toDate:
+          description: Valfritt; kan utelämnas, vara null eller en tom sträng.
+          oneOf:
+            - type: string
+              format: date
+              nullable: true
+            - type: string
+              enum: ['']
+        isSubtemplate:
+          type: boolean
+        dataSteward:
+          type: string
+          minLength: 1
+          maxLength: 45
+          description: Måste vara ett fullständigt namn för en användare med rollen admin.
+        dataResponsible:
+          type: string
+          maxLength: 45
+    Timetable:
+      type: object
+      required: [objectId, object_name, description, owner, fromDate, toDate, isSubtemplate, dataSteward, dataResponsible]
+      properties:
+        objectId:
+          $ref: '#/components/schemas/Uuid'
+        object_name:
+          type: string
+        description:
+          type: string
+        owner:
+          type: string
+        fromDate:
+          type: string
+          format: date
+        toDate:
+          type: string
+          format: date
+          nullable: true
+        isSubtemplate:
+          type: boolean
+          nullable: true
+        dataSteward:
+          type: string
+          nullable: true
+        dataResponsible:
+          type: string
+          nullable: true
+    GroupUser:
+      type: object
+      required: [id, username, fullName]
+      properties:
+        id:
+          $ref: '#/components/schemas/Uuid'
+        username: { type: string }
+        fullName: { type: string }
+    GroupCreateInput:
+      type: object
+      required: [name, administratorId, description]
+      properties:
+        name: { type: string, minLength: 1, maxLength: 100 }
+        administratorId:
+          $ref: '#/components/schemas/Uuid'
+        description: { type: string }
+    GroupUpdateInput:
+      type: object
+      required: [administratorId, description]
+      additionalProperties: false
+      properties:
+        administratorId:
+          $ref: '#/components/schemas/Uuid'
+        description: { type: string }
+    Group:
+      type: object
+      required: [objectId, name, administratorId, administratorUsername, administratorFullName, description]
+      properties:
+        objectId:
+          $ref: '#/components/schemas/Uuid'
+        name: { type: string, maxLength: 100 }
+        administratorId:
+          $ref: '#/components/schemas/Uuid'
+        administratorUsername: { type: string }
+        administratorFullName: { type: string }
+        description: { type: string }
+    FieldTemplateInput:
+      type: object
+      required: [object_name, description, processStep, isBlockingDistribution, roleCode, distributionGroup]
+      properties:
+        object_name: { type: string, minLength: 1, maxLength: 256 }
+        description: { type: string, maxLength: 256 }
+        processStep: { type: string, minLength: 1, maxLength: 64, description: Displayvärde från värdelistan processStep. }
+        isBlockingDistribution: { type: boolean }
+        roleCode: { type: string, minLength: 1, maxLength: 128, description: Displayvärde från värdelistan fieldRole. }
+        distributionGroup:
+          allOf:
+            - $ref: '#/components/schemas/Uuid'
+          description: Gruppens objekt-ID lagras i VARCHAR(64)-kolumnen.
+    FieldTemplate:
+      allOf:
+        - $ref: '#/components/schemas/FieldTemplateInput'
+        - type: object
+          required: [objectId, distributionGroupName]
+          properties:
+            objectId:
+              $ref: '#/components/schemas/Uuid'
+            distributionGroupName: { type: string, nullable: true }
+    TimetableActivityInput:
+      type: object
+      required: [objectName, description, owner, fromDate, externalId, sortOrder, isExternallyControlled, direction, numberOfDays, roleCode, externalCategory, subtemplateAnchor, timeTableActivityKeyCode, timetableActivityTypeCode]
+      properties:
+        objectName: { type: string, minLength: 1, maxLength: 256 }
+        description: { type: string, maxLength: 128 }
+        owner: { type: string, minLength: 1, maxLength: 128 }
+        fromDate: { type: string, format: date }
+        toDate:
+          description: Valfritt; kan utelämnas, vara null eller en tom sträng.
+          oneOf:
+            - { type: string, format: date, nullable: true }
+            - { type: string, enum: [''] }
+        externalId: { type: string, maxLength: 36 }
+        sortOrder: { type: integer, format: int32 }
+        isExternallyControlled: { type: boolean }
+        direction: { type: string, maxLength: 128, nullable: true }
+        numberOfDays: { type: integer, format: int32 }
+        level: { type: integer, format: int32, nullable: true }
+        roleCode: { type: string, minLength: 0, maxLength: 128, description: Tomt eller kod från den kopplade rollvärdelistan. }
+        externalCategory: { type: string, maxLength: 128, description: Tom sträng eller värde från värdelistan externalCategory. }
+        subtemplateAnchor: { type: string, maxLength: 128, description: Tom sträng eller objekt-ID för en delmall. }
+        timeTableActivityKeyCode: { type: string, maxLength: 128, description: Kod från den kopplade aktivitetsvärdelistan. }
+        timetableActivityTypeCode: { type: string, maxLength: 128, description: Kod från den kopplade aktivitetstypvärdelistan. }
+    TimetableActivity:
+      allOf:
+        - $ref: '#/components/schemas/TimetableActivityInput'
+        - type: object
+          required: [objectId, timetableId, timeTableName]
+          properties:
+            objectId:
+              $ref: '#/components/schemas/Uuid'
+            timetableId:
+              $ref: '#/components/schemas/Uuid'
+            timeTableName: { type: string, maxLength: 128 }
     Error:
       type: object
       required: [error]
@@ -1137,7 +1892,7 @@ components:
           example: 28800
     CurrentUser:
       type: object
-      required: [username, roles, permissions, supportedUserRoles]
+      required: [username, roles, permissions, webPermissions, supportedUserRoles]
       properties:
         username:
           type: string
@@ -1149,6 +1904,11 @@ components:
           type: array
           items:
             type: string
+        webPermissions:
+          type: array
+          description: Behörigheter som webbgränssnittet ska visa. Rollen API får endast read här.
+          items:
+            type: string
         supportedUserRoles:
           type: array
           description: Rollnamn som har rättigheter definierade i koden.
@@ -1156,12 +1916,16 @@ components:
             type: string
     User:
       type: object
-      required: [id, username, roles]
+      required: [id, username, fullName, roles]
       properties:
         id:
           $ref: '#/components/schemas/Uuid'
         username:
           type: string
+        fullName:
+          type: string
+          maxLength: 45
+          description: Fullständigt namn.
         roles:
           type: array
           items:
@@ -1173,15 +1937,20 @@ components:
       description: Roller måste finnas i userRole och ha rättigheter definierade i koden.
       items:
         type: string
-        enum: [admin, Koordinator, Handläggare, Beslutsfattare]
+        enum: [admin, API, Koordinator, Handläggare, Beslutsfattare, Läsbehörig]
     CreateUser:
       type: object
-      required: [username, password, roles]
+      required: [username, fullName, password, roles]
       properties:
         username:
           type: string
           minLength: 1
           description: Inledande och avslutande blanksteg tas bort; namnet ska därefter innehålla 1–50 tecken.
+        fullName:
+          type: string
+          maxLength: 45
+          minLength: 1
+          description: Obligatoriskt fullständigt namn; inledande och avslutande blanksteg tas bort.
         password:
           type: string
           format: password
@@ -1191,12 +1960,17 @@ components:
           $ref: '#/components/schemas/UserRolesInput'
     UpdateUser:
       type: object
-      required: [username, roles]
+      required: [username, fullName, roles]
       properties:
         username:
           type: string
           minLength: 1
           description: Inledande och avslutande blanksteg tas bort; namnet ska därefter innehålla 1–50 tecken.
+        fullName:
+          type: string
+          maxLength: 45
+          minLength: 1
+          description: Obligatoriskt fullständigt namn; inledande och avslutande blanksteg tas bort.
         password:
           type: string
           format: password
@@ -1247,13 +2021,6 @@ components:
       allOf:
         - $ref: '#/components/schemas/AuditFields'
         - $ref: '#/components/schemas/CaseInput'
-        - type: object
-          required: [classification_ValueList, extraclass_ValueList]
-          properties:
-            classification_ValueList:
-              type: string
-            extraclass_ValueList:
-              type: string
     RecordInput:
       type: object
       required: [caseId, name, description, recordType]
@@ -1274,24 +2041,17 @@ components:
       allOf:
         - $ref: '#/components/schemas/AuditFields'
         - $ref: '#/components/schemas/RecordInput'
-        - type: object
-          required: [recordType_ValueList]
-          properties:
-            recordType_ValueList:
-              type: string
     Document:
       allOf:
         - $ref: '#/components/schemas/AuditFields'
         - type: object
-          required: [recordId, name, documentType, documentType_ValueList, filetype, filesize, filename, originalFilename]
+          required: [recordId, name, documentType, filetype, filesize, filename, originalFilename]
           properties:
             recordId:
               $ref: '#/components/schemas/Uuid'
             name:
               type: string
             documentType:
-              type: string
-            documentType_ValueList:
               type: string
             filetype:
               type: string
@@ -1341,15 +2101,37 @@ components:
           type: boolean
     ValueListEntry:
       type: object
-      required: [listName, value]
+      required: [listName, code, value]
       properties:
         listName:
           type: string
+        code:
+          type: string
         value:
           type: string
+    AttributeDefinition:
+      type: object
+      required: [objectType, attributeName, label, dataType, isMultiValue, isRequired]
+      properties:
+        objectType: { type: string }
+        attributeName: { type: string }
+        label: { type: string }
+        dataType: { type: string }
+        storageTable: { type: string, nullable: true }
+        storageColumn: { type: string, nullable: true }
+        valueListName: { type: string, nullable: true }
+        isMultiValue: { type: boolean }
+        isRequired: { type: boolean }
+        minLength: { type: integer, nullable: true }
+        maxLength: { type: integer, nullable: true }
+        minimumValue: { type: number, nullable: true }
+        maximumValue: { type: number, nullable: true }
+        validationPattern: { type: string, nullable: true }
+        validationMessage: { type: string, nullable: true }
+        helpText: { type: string, nullable: true }
     ValueListBindings:
       type: object
-      required: [base_case, base_record, base_document]
+      required: [base_case, base_record, base_document, cassis_field_templates, base_field, cassis_timetableentry_templates, base_timetableentry, cassis_caseprofile_templates, base_caseprofile, base_activity]
       properties:
         base_case:
           type: object
@@ -1375,6 +2157,79 @@ components:
             documentType:
               type: string
               example: documentType
+        cassis_field_templates:
+          type: object
+          required: [roleCode]
+          properties:
+            roleCode:
+              type: string
+              example: fieldRole
+        base_field:
+          type: object
+          required: [fieldRoleCode]
+          properties:
+            fieldRoleCode:
+              type: string
+              example: fieldRole
+        cassis_timetableentry_templates:
+          type: object
+          required: [roleCode, timeTableActivityKeyCode, timetableActivityTypeCode]
+          properties:
+            roleCode:
+              type: string
+              example: swedenRole
+            timeTableActivityKeyCode:
+              type: string
+              example: timeTableActivity
+            timetableActivityTypeCode:
+              type: string
+              example: timeTableActivityType
+        base_timetableentry:
+          type: object
+          required: [roleCode, timeTableActivityKeyCode, timetableActivityTypeCode]
+          properties:
+            roleCode:
+              type: string
+              example: swedenRole
+            timeTableActivityKeyCode:
+              type: string
+              example: timeTableActivity
+            timetableActivityTypeCode:
+              type: string
+              example: timeTableActivityType
+        cassis_caseprofile_templates:
+          type: object
+          required: [subtype1Code, classCode, securityClassCode]
+          properties:
+            subtype1Code:
+              type: string
+              example: subtype1
+            classCode:
+              type: string
+              example: classification
+            securityClassCode:
+              type: string
+              example: securityClass
+        base_caseprofile:
+          type: object
+          required: [subtype1Code, classCode, securityClassCode]
+          properties:
+            subtype1Code:
+              type: string
+              example: subtype1
+            classCode:
+              type: string
+              example: classification
+            securityClassCode:
+              type: string
+              example: securityClass
+        base_activity:
+          type: object
+          required: [fieldRole]
+          properties:
+            fieldRole:
+              type: string
+              example: fieldRole
     ValueListCreate:
       type: object
       required: [listName, listDescription]
@@ -1405,8 +2260,13 @@ components:
           type: string
     ValueListValueInput:
       type: object
-      required: [value]
+      required: [code, value]
       properties:
+        code:
+          type: string
+          minLength: 1
+          maxLength: 128
+          description: Får inte bestå enbart av blanksteg.
         value:
           type: string
           minLength: 1
@@ -1414,10 +2274,12 @@ components:
           description: Får inte bestå enbart av blanksteg. En kortare gräns kan gälla för listan.
     ValueListElement:
       type: object
-      required: [objectId, value, supported]
+      required: [objectId, code, value, supported]
       properties:
         objectId:
           $ref: '#/components/schemas/Uuid'
+        code:
+          type: string
         value:
           type: string
         supported:

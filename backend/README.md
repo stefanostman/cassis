@@ -19,6 +19,8 @@ npm run setup
 
 `setup` skapar tabeller som saknas och lägger till grundlistor och användarroller som saknas. Det är inte ett migrationsverktyg för framtida schemaändringar.
 
+Setup skapar även `cassis_attribute_definitions` för kända fält och `cassis_attribute_presentations` för ordning och synlighet per vy. Metadata identifieras med läsbara nycklar (`objectType`, `attributeName`, `viewKey`); värdelistor kopplas med listnamn, inte enbart ett ID. Seedningen lägger bara till definitioner och presentationer som saknas och skriver inte över befintliga metadata. Adminlistor använder presentationerna via `/api/attribute-presentations?objectType=<objectType>&viewKey=<viewKey>`; exempelvis använder aktivitetslistan `cassis_timetableentry_templates` och `timetableActivities`. När metadata och fasta listnamn verifierats tar setup bort de redundanta `*_ValueList`-referenskolumnerna och deras CHECK-villkor. Attributens faktiska värden ändras inte.
+
 För ärendekonversation i en befintlig databas: kör `npm run setup` i `backend` och starta om backend. Det skapar tabellen `case_conversation_posts` om den saknas.
 
 För dokumentimport i en befintlig databas: kör `npm install` och `npm run setup` i `backend`, och starta om backend. Kommandot skapar `base_document` och värdelistan `documentType` om de saknas och behåller befintliga listvärden.
@@ -28,6 +30,8 @@ För en befintlig `base_document` utan kolumnen `originalFilename`: kör `npm ru
 För en befintlig databas utan `cassis_relations.objectTypes`: stoppa backend och alla andra skrivningar till databasen och kör `npm run migrate-relation-object-types` i `backend`. Migreringen fyller kolumnen från de befintliga objektens typer och kan återupptas efter avbrott. Den stannar vid saknade objekt eller motstridiga värden.
 
 För en databas från en äldre version med `base_record.caseId`: kör först migreringen ovan och därefter `npm run migrate-record-relations` medan skrivningarna fortfarande är stoppade. Kommandot skapar saknade ärende–handling-relationer, kontrollerar kopplingarna och tar sedan bort den gamla kolumnen. Det kan köras igen och stoppar vid konflikter utan att skriva över befintliga relationer.
+
+För tidtabellsaktiviteter i en befintlig databas: stoppa skrivningar, kör `npm run setup` och starta om backend. Migreringen lägger till tidtabellens ID och namn, tillåter tomma värden för aktivitetens slutdatum, riktning och nivå samt byter namn på `cassis_timetableentry_templates.type` till `externalCategory` utan att ändra värdena. Om den äldre aktivitetstabellen innehåller rader utan de nya tidtabellskolumnerna avbryts migreringen: kopplingarna måste då fastställas och migreras manuellt, utan att gissa vilken tidtabell som hör till varje aktivitet.
 
 Skapa en användare med ett lösenord på minst åtta tecken. Kommandot frågar efter lösenordet utan att visa det:
 
@@ -77,7 +81,19 @@ Svaret innehåller `token`. Lägg den i Postmans **Authorization → Bearer Toke
 | PUT, DELETE | `/relations/:id` | Ändra eller ta bort en manuell relation |
 | GET | `/value-lists` | Lista värdelistornas namn och värden |
 | GET | `/value-list-bindings` | Visa fältens kopplingar till värdelistor |
+| GET | `/attribute-definitions` | Läs metadata för attribut (värdelistor, flervärden och validering) |
 | GET, POST | `/value-list-definitions` | Lista eller skapa värdelistor (kräver admin) |
+| GET, POST | `/timetables` | Lista eller skapa tidtabeller (kräver admin) |
+| PUT | `/timetables/:id` | Uppdatera tidtabell (kräver admin) |
+| GET, POST | `/timetables/:id/entries` | Lista eller skapa tidtabellens aktiviteter (kräver admin) |
+| PUT | `/timetables/:id/entries/:entryId` | Ändra en aktivitet i tidtabellen (kräver admin) |
+| GET, POST | `/groups` | Lista eller skapa grupper (kräver `group:manage`) |
+| PUT | `/groups/:id` | Ändra gruppens administratör eller beskrivning (kräver `group:manage`) |
+| GET | `/groups/users` | Lista användare valbara som gruppadministratör/medlem |
+| GET, POST | `/groups/:id/members` | Lista eller lägg till gruppmedlemmar |
+| DELETE | `/groups/:id/members/:userId` | Ta bort en gruppmedlem |
+| GET, POST | `/field-templates` | Lista eller skapa områdesmallar (kräver `field-template:manage`) |
+| PUT | `/field-templates/:id` | Ändra områdesmallens fält (kräver `field-template:manage`) |
 | PUT | `/value-list-definitions/:id` | Ändra en värdelistas beskrivning (kräver admin) |
 | POST | `/value-list-definitions/:id/values` | Lägg till ett värde (kräver admin) |
 | GET | `/search?q=söktext` | Sök i ärenden, handlingar och dokumentens metadata |
@@ -89,10 +105,10 @@ Alla med läsbehörighet kan läsa ett ärendes konversation. Rättigheten `case
 Exempel på JSON för `POST` och `PUT`:
 
 ```json
-{ "username": "anna", "password": "ett_lösenord", "roles": ["Handläggare", "Koordinator"] }
+{ "username": "anna", "fullName": "Anna Andersson", "password": "ett_lösenord", "roles": ["Handläggare", "Koordinator"] }
 ```
 
-Vid `PUT /users/:id` måste användarnamn och minst en roll anges. Utelämna `password` för att behålla det befintliga lösenordet; ett nytt lösenord avslutar användarens övriga sessioner. API:et lämnar aldrig ut lösenord eller lösenordshashar. Det egna kontot kan inte tas bort och den sista administratörsrollen kan varken tas bort eller ändras bort. Vid byte av användarnamn behåller tidigare skapar- och ändrarfält sitt ursprungliga namn.
+`fullName` måste anges och får vara högst 45 tecken. Det visas och kan redigeras under **Hantera Användare**. Vid `PUT /users/:id` måste användarnamn, fullständigt namn och minst en roll anges. Utelämna `password` för att behålla det befintliga lösenordet; ett nytt lösenord avslutar användarens övriga sessioner. API:et lämnar aldrig ut lösenord eller lösenordshashar. Det egna kontot kan inte tas bort och den sista administratörsrollen kan varken tas bort eller ändras bort. Vid byte av användarnamn behåller tidigare skapar- och ändrarfält sitt ursprungliga namn.
 
 ```json
 { "diaryNumber": "2026-1", "classification": "ABC", "extraclass": ["en", "två"], "caseSentence": "Ett ärende" }
@@ -119,11 +135,21 @@ Alla användare måste ha minst en roll från värdelistan `userRole`. En använ
 | Roll | Läsa och söka | Skapa ärende | Skapa handling | Ändra ärende/handling | Ta bort ärende/handling | Hantera relationer | Hantera användare | Hantera värdelistor |
 |---|---|---|---|---|---|---|---|---|
 | admin | Ja | Ja | Ja | Ja | Ja | Ja | Ja | Ja |
+| API | Ja | Ja | Ja | Ja | Ja | Ja | Ja | Ja |
 | Koordinator | Ja | Ja | Ja | Ja | Ja | Nej | Nej | Nej |
 | Handläggare | Ja | Nej | Ja | Ja | Nej | Nej | Nej | Nej |
 | Beslutsfattare | Ja | Nej | Nej | Ja | Nej | Nej | Nej | Nej |
+| Läsbehörig | Ja | Nej | Nej | Nej | Nej | Nej | Nej | Nej |
 
 Alla roller kan läsa relationer via API:et, men relationslistan i gränssnittet nås bara av användare med behörighet att hantera relationer, via **Administrera → Hantera relationer**. När en handling skapas, ändras eller tas bort hanteras dess automatiska ärenderelation som en del av den åtgärden. Användare med `record:update` får importera, byta visningsnamn och ta bort dokument. Användare hanteras i gränssnittet under **Administrera → Hantera Användare**; funktionerna kräver `admin`.
+
+Områdesmallar hanteras under **Administrera → Områdesmallar** och kräver `field-template:manage` (admin). `roleCode` väljs som värde från `fieldRole`, `processStep` väljs som värde från värdelistan med samma namn, och `distributionGroup` sparar gruppens objekt-ID som text och visas med gruppnamnet. Områdesmallens fält består av namn, beskrivning, processteg, `isBlockingDistribution`, områdesroll och distributionsgrupp.
+
+Rollen `API` har alla API-rättigheter men returnerar endast `read` som `webPermissions` från `/me`; webbgränssnittet använder dessa för att visa ett skrivskyddat läge. API-token med rollen kan fortfarande utföra alla API-operationer.
+
+Tidtabeller listas och skapas av administratörer under **Administrera → Hantera tidtabeller**. Namn, ägare och startdatum är obligatoriska. Slutdatum är valfritt; om det anges får det inte ligga före startdatum. `isSubtemplate` är en boolean, `dataSteward` väljs bland ifyllda fullständiga namn (`cassis_users.fullName`) för användare med rollen `admin`, och `dataResponsible` är fritext på högst 45 tecken. `GET /timetable-stewards` returnerar de valbara namnen och kräver administratörsbehörighet. Om inga administratörer har fullständiga namn kan ingen tidtabell skapas förrän namn har fyllts i databasen. Äldre rader kan ha `NULL` i de nya fälten om databasen tillåter det; de ändras inte automatiskt. Tidtabeller får egna objekt-ID:n och skapar- och ändrarfält i `cassis_objects`.
+
+En tidtabell kan uppdateras och dess aktiviteter listas, skapas och ändras från detaljvyn. Ändringar skickas till `PUT /timetables/:id/entries/:entryId`; aktiviteten måste tillhöra tidtabellen i sökvägen. Aktiviteter kopplas med `timetableId`; `timeTableName` är en kopia av namnet som uppdateras när tidtabellen byter namn. `isExternallyControlled` är en boolean. `externalCategory` väljs från värdelistan med samma namn och får vara tom. `roleCode` får också vara tomt; om det anges måste det vara en befintlig kod i rollvärdelistan. De övriga två kodfälten kräver befintliga koder i sina värdelistor, och `subtemplateAnchor` är tom eller ID för en tidtabell markerad som delmall. Värdelistorna måste innehålla valbara värden innan en aktivitet kan skapas.
 
 ## Dokument
 
@@ -137,24 +163,14 @@ En handling med dokument, och ett ärende som äger en sådan handling, kan inte
 
 ## Värdelistor
 
-`cassis_valuelists` innehåller definitionerna (`objectId`, `listName`, `listDescription`) och `cassis_valuelistelements` innehåller värdena (`objectId`, `listId`, `value`). Båda ärver standardfälten från `cassis_objects` genom sina objekt-ID:n. `listId` refererar till definitionen, och `cassis_user_roles` kopplar användare till element i `userRole`.
+`cassis_valuelists` innehåller definitionerna (`objectId`, `listName`, `listDescription`) och `cassis_valuelistelements` innehåller elementen (`objectId`, `listId`, `code`, `value`). Båda ärver standardfälten från `cassis_objects` genom sina objekt-ID:n. `listId` refererar till definitionen, och `cassis_user_roles` kopplar användare till element i `userRole`.
 
-Kopplingarna finns i dessa kolumner och är lika för alla objekt:
-
-| Tabell och kolumn | Värdelista |
-|---|---|
-| `base_case.classification_ValueList` | `classification` |
-| `base_case.extraclass_ValueList` | `extraClass` |
-| `case_extraclass.value_ValueList` | `extraClass` |
-| `base_record.recordType_ValueList` | `recordType` |
-| `base_document.documentType_ValueList` | `documentType` |
-
-Kolumnerna innehåller listnamn och har fasta standardvärden. De är inte främmande nycklar. API:et läser kopplingarna från kolumnernas standardvärden. `extraclass` är ett flervärdesfält på ärendet, vars värden lagras i `case_extraclass`. Listnamnen är skiftlägeskänsliga.
+Kopplingen mellan ett attribut och dess värdelista finns i `cassis_attribute_definitions.valueListName`, tillsammans med objekttyp, attributnamn och lagringskolumn. `isMultiValue` anger flervärdesfält; exempelvis lagras `base_case.extraclass` i `case_extraclass.value`. API:et läser bindningar och maxlängder från metadata. Listnamnen är skiftlägeskänsliga.
 
 Lista befintliga värden med:
 
 ```sql
-SELECT l.listName, e.value
+SELECT l.listName, e.code, e.value
 FROM cassis_valuelists l
 JOIN cassis_valuelistelements e ON e.listId = l.objectId
 ORDER BY l.listName, e.value;
@@ -164,9 +180,9 @@ Administratörer kan under **Administrera → Hantera värdelistor** skapa listo
 
 Värden kan läggas till i `userRole`, men nya rollnamn kan inte tilldelas användare eller användas för inloggning förrän deras rättigheter också definierats i `src/roles.js`. Gränssnittet markerar sådana värden. `GET /me` anger kodens tillgängliga roller i `supportedUserRoles`.
 
-För administration returnerar `GET /value-list-definitions` även tomma listor med objekt-ID, beskrivning, värden, kopplade fält, längdgräns och om ett värde har stöd som roll. Skapa med `{ "listName": "namn", "listDescription": "beskrivning" }`, ändra beskrivning med `{ "listDescription": "ny beskrivning" }` och lägg till värde med `{ "value": "värde" }`. Listor och värden får egna objekt och skaparfält; beskrivningsändringar uppdaterar listans ändrarfält.
+För administration returnerar `GET /value-list-definitions` även tomma listor med objekt-ID, beskrivning, värden, kopplade fält, längdgräns och om ett värde har stöd som roll. Skapa med `{ "listName": "namn", "listDescription": "beskrivning" }`, ändra beskrivning med `{ "listDescription": "ny beskrivning" }` och lägg till ett listvärde med `{ "code": "kod", "value": "visningsvärde" }`. Både kod och värde är obligatoriska; koden får vara högst 128 tecken. Listor och värden får egna objekt och skaparfält; beskrivningsändringar uppdaterar listans ändrarfält.
 
-När en lista har värden måste varje fältvärde väljas ur den, även vid API-anrop. Befintliga värden utanför listan kan fortfarande läsas men måste ersättas eller, för `extraclass`, tas bort innan objektet kan sparas. `GET /value-lists` returnerar en array med objekt på formen `{ "listName": "classification", "value": "A" }`.
+När en lista har värden måste varje fältvärde väljas ur den, även vid API-anrop. Befintliga värden utanför listan kan fortfarande läsas men måste ersättas eller, för `extraclass`, tas bort innan objektet kan sparas. `GET /value-lists` returnerar en array med objekt på formen `{ "listName": "classification", "code": "A", "value": "A" }`.
 
 Tester körs med `npm test` i `backend` respektive `npm test -- --watch=false` i `frontend`. Backendtestet använder den konfigurerade databasen och skapar och tar bort egna tillfälliga testdata.
 

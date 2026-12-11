@@ -82,28 +82,53 @@ interface ConversationDraft {
 interface LoginResponse {
   token: string;
   username: string;
+  mustChangePassword: boolean;
 }
 
 interface ValueListEntry {
   listName: string;
+  code: string;
   value: string;
+}
+
+interface AttributeDefinition {
+  objectType: string;
+  attributeName: string;
+  label: string;
+  dataType: string;
+  storageTable: string | null;
+  storageColumn: string | null;
+  valueListName: string | null;
+  isMultiValue: boolean;
+  isRequired: boolean;
+  minLength: number | null;
+  maxLength: number | null;
+  minimumValue: string | null;
+  maximumValue: string | null;
+  validationPattern: string | null;
+  validationMessage: string | null;
+  helpText: string | null;
 }
 
 interface ValueListBindings {
   base_case: { classification: string; extraclass: string };
   base_record: { recordType: string };
   base_document: { documentType: string };
+  cassis_timetableentry_templates: { roleCode: string; externalCategory: string; timeTableActivityKeyCode: string; timetableActivityTypeCode: string };
 }
 
 interface CurrentUser {
   username: string;
+  mustChangePassword: boolean;
   roles: string[];
   permissions: string[];
+  webPermissions?: string[];
   supportedUserRoles: string[];
 }
 
 interface ValueListElement {
   objectId: string;
+  code: string;
   value: string;
   supported: boolean;
 }
@@ -117,15 +142,111 @@ interface ValueListDefinition {
   values: ValueListElement[];
 }
 
+interface RoleObject {
+  objectId: string;
+  objectName: string;
+  description: string;
+  administratorId: string | null;
+  administratorUsername: string;
+  administratorFullName: string;
+  supported: boolean;
+}
+
 interface ManagedUser {
   id: string;
   username: string;
+  fullName: string;
   roles: string[];
+  mustChangePassword: boolean;
+}
+
+interface Timetable {
+  objectId: string;
+  object_name: string;
+  description: string;
+  owner: string;
+  fromDate: string;
+  toDate: string | null;
+  isSubtemplate: boolean | null;
+  dataSteward: string | null;
+  dataResponsible: string | null;
+}
+
+interface TimetableActivity {
+  objectId: string;
+  objectName: string;
+  description: string;
+  owner: string;
+  fromDate: string;
+  toDate: string | null;
+  externalId: string;
+  sortOrder: number;
+  isExternallyControlled: boolean;
+  direction: string | null;
+  numberOfDays: number;
+  level: number | null;
+  roleCode: string;
+  externalCategory: string;
+  subtemplateAnchor: string;
+  timeTableActivityKeyCode: string;
+  timetableActivityTypeCode: string;
+  timetableId: string;
+  timeTableName: string;
+}
+
+interface AttributePresentation {
+  objectType: string;
+  attributeName: string;
+  viewKey: string;
+  displayOrder: number;
+  isVisible: boolean;
+  label: string;
+  labelOverride: string | null;
+}
+
+type AdminPresentationView = 'timetables' | 'relations' | 'fieldTemplates' | 'groups' | 'groupMembers' | 'roles' | 'roleMembers' | 'users' | 'valueLists' | 'valueListValues' | 'searchResults' | 'records' | 'documents' | 'extraClass';
+
+interface AdminTableColumn {
+  key: string;
+  label: string;
+}
+
+interface CassisGroup {
+  objectId: string;
+  name: string;
+  administratorId: string;
+  administratorUsername: string;
+  administratorFullName: string;
+  description: string;
+}
+
+interface GroupUser {
+  id: string;
+  username: string;
+  fullName: string;
+}
+
+interface FieldTemplate {
+  objectId: string;
+  object_name: string;
+  description: string;
+  processStep: string;
+  isBlockingDistribution: boolean;
+  roleCode: string;
+  distributionGroup: string;
+  distributionGroupName: string | null;
+}
+
+interface TableSort {
+  key: string;
+  direction: 'asc' | 'desc';
 }
 
 type FormMode = 'view' | 'create' | 'edit';
 type Menu = 'search' | 'create' | 'admin';
-type AdminPanel = 'users' | 'relations' | 'valueLists' | null;
+type AdminPanel = 'users' | 'roles' | 'relations' | 'valueLists' | 'timetables' | 'groups' | 'fieldTemplates' | null;
+type ValueListTab = 'values' | 'description';
+type ValueListSortKey = 'code' | 'value';
 
 @Component({
   imports: [DatePipe, FormsModule, NgTemplateOutlet],
@@ -135,15 +256,18 @@ type AdminPanel = 'users' | 'relations' | 'valueLists' | null;
 })
 export class App {
   protected readonly username = signal('');
+  protected readonly mustChangePassword = signal(false);
   protected readonly error = signal('');
   protected readonly busy = signal(false);
   protected readonly cases = signal<Case[]>([]);
   protected readonly records = signal<RecordItem[]>([]);
   protected readonly documents = signal<DocumentItem[]>([]);
   protected readonly relations = signal<Relation[]>([]);
+  protected readonly relationRoles = signal<RoleObject[]>([]);
+  protected readonly relationUsers = signal<GroupUser[]>([]);
   protected readonly valueLists = signal<Record<string, string[]>>({});
-  protected readonly availableRoles = signal<string[]>([]);
-  protected readonly supportedUserRoles = signal<string[]>([]);
+  protected readonly attributeDefinitions = signal<AttributeDefinition[]>([]);
+  protected readonly tablePresentations = signal<Record<string, AttributePresentation[]>>({});
   protected readonly permissions = signal<string[]>([]);
   protected readonly userMessage = signal('');
   protected readonly relationMessage = signal('');
@@ -152,10 +276,33 @@ export class App {
   protected readonly listDefinitions = signal<ValueListDefinition[]>([]);
   protected readonly listDefinitionsLoaded = signal(false);
   protected readonly valueListMessage = signal('');
+  protected readonly timetables = signal<Timetable[]>([]);
+  protected readonly timetablesLoaded = signal(false);
+  protected readonly timetableMessage = signal('');
+  protected readonly timetableStewards = signal<string[]>([]);
+  protected readonly timetableActivities = signal<TimetableActivity[]>([]);
+  protected readonly timetableActivityValues = signal<Record<string, ValueListEntry[]>>({});
+  protected readonly roles = signal<RoleObject[]>([]);
+  protected readonly rolesLoaded = signal(false);
+  protected readonly roleUsers = signal<GroupUser[]>([]);
+  protected readonly roleMembers = signal<GroupUser[]>([]);
+  protected readonly rolesMessage = signal('');
+  protected readonly groups = signal<CassisGroup[]>([]);
+  protected readonly groupUsers = signal<GroupUser[]>([]);
+  protected readonly groupMembers = signal<GroupUser[]>([]);
+  protected readonly groupsLoaded = signal(false);
+  protected readonly groupMessage = signal('');
+  protected readonly fieldTemplates = signal<FieldTemplate[]>([]);
+  protected readonly fieldTemplatesLoaded = signal(false);
+  protected readonly fieldTemplateRoleValues = signal<string[]>([]);
+  protected readonly fieldTemplateProcessStepValues = signal<string[]>([]);
+  protected readonly fieldTemplateMessage = signal('');
   protected readonly results = signal<SearchResult[]>([]);
   protected readonly searched = signal(false);
+  protected readonly searchVisible = signal(true);
   protected readonly selectedCaseId = signal('');
   protected readonly conversationPosts = signal<ConversationPost[]>([]);
+  protected readonly conversationVisible = signal(false);
   protected readonly conversationLoading = signal(false);
   protected readonly conversationLoaded = signal(false);
   protected readonly conversationSaving = signal(false);
@@ -195,13 +342,165 @@ export class App {
   protected relationForm = { sourceId: '', targetId: '', relationType: '' };
   protected selectedRelation: Relation | null = null;
   protected newUsername = '';
+  protected newFullName = '';
   protected newPassword = '';
-  protected newUserRoles: string[] = [];
+  protected newUserMustChangePassword = false;
+  protected changePassword = '';
+  protected changePasswordConfirm = '';
+  protected bulkDefaultPassword = '';
+  protected bulkUsersText = '';
+  protected userSearch = '';
   protected selectedUser: ManagedUser | null = null;
+  protected timetableForm = { object_name: '', description: '', owner: '', fromDate: '', toDate: '', isSubtemplate: false, dataSteward: '', dataResponsible: '' };
+  protected selectedTimetable: Timetable | null = null;
+  protected timetableEditForm = { object_name: '', description: '', owner: '', fromDate: '', toDate: '', isSubtemplate: false, dataSteward: '', dataResponsible: '' };
+  protected activityForm = this.emptyTimetableActivity();
+  protected timetableActivityEditorOpen = false;
+  protected timetableActivitySearch = '';
+  protected selectedRole: RoleObject | null = null;
+  protected roleTab: 'properties' | 'members' = 'properties';
+  protected roleForm = { objectName: '', administratorId: '', description: '' };
+  protected roleEditForm = { administratorId: '', description: '' };
+  protected roleMemberToAdd = '';
+  protected selectedGroup: CassisGroup | null = null;
+  protected groupTab: 'properties' | 'members' = 'properties';
+  protected groupForm = { name: '', administratorId: '', description: '' };
+  protected groupEditForm = { administratorId: '', description: '' };
+  protected groupMemberToAdd = '';
+  protected adminListSearch = { timetables: '', relations: '', fieldTemplates: '', groups: '', roles: '', valueLists: '' };
+  private readonly adminTableDefaults: Record<AdminPresentationView, AdminTableColumn[]> = {
+    timetables: [
+      { key: 'object_name', label: 'Namn' }, { key: 'description', label: 'Beskrivning' },
+      { key: 'owner', label: 'Ägare' }, { key: 'fromDate', label: 'Från datum' },
+      { key: 'toDate', label: 'Till datum' }, { key: 'isSubtemplate', label: 'Delmall' },
+      { key: 'dataSteward', label: 'Data Steward' }, { key: 'dataResponsible', label: 'Dataansvarig' },
+    ],
+    relations: [
+      { key: 'sourceId', label: 'Från' }, { key: 'targetId', label: 'Till' },
+      { key: 'objectTypes', label: 'Objekttyper' }, { key: 'relationType', label: 'Relationstyp' },
+    ],
+    fieldTemplates: [
+      { key: 'object_name', label: 'Namn' }, { key: 'description', label: 'Beskrivning' },
+      { key: 'processStep', label: 'Processteg' }, { key: 'isBlockingDistribution', label: 'Fördelas senare' },
+      { key: 'roleCode', label: 'Områdesroll' }, { key: 'distributionGroupName', label: 'Distributionsgrupp' },
+    ],
+    groups: [
+      { key: 'name', label: 'Namn' }, { key: 'administratorFullName', label: 'Administratör' },
+      { key: 'description', label: 'Beskrivning' },
+    ],
+    groupMembers: [{ key: 'fullName', label: 'Namn' }, { key: 'username', label: 'Användarnamn' }],
+    roles: [{ key: 'objectName', label: 'Namn' }, { key: 'administratorFullName', label: 'Administratör' }, { key: 'description', label: 'Beskrivning' }],
+    roleMembers: [{ key: 'fullName', label: 'Namn' }, { key: 'username', label: 'Användarnamn' }],
+    users: [
+      { key: 'username', label: 'Användarnamn' }, { key: 'fullName', label: 'Fullständigt namn' },
+    ],
+    valueLists: [{ key: 'listName', label: 'Värdelista' }, { key: 'listDescription', label: 'Beskrivning' }],
+    valueListValues: [{ key: 'code', label: 'Nyckel' }, { key: 'value', label: 'Kort text' }],
+    searchResults: [
+      { key: 'objectType', label: 'object_typ' }, { key: 'created', label: 'created' },
+      { key: 'createdBy', label: 'createdBy' }, { key: 'diaryNumber', label: 'diary_number' },
+      { key: 'caseSentence', label: 'CaseSentence' }, { key: 'name', label: 'name' },
+      { key: 'recordType', label: 'recordType' }, { key: 'documentType', label: 'documentType' },
+      { key: 'filetype', label: 'filetype' }, { key: 'filesize', label: 'filesize' },
+      { key: 'filename', label: 'filename' }, { key: 'originalFilename', label: 'originalFilename' },
+    ],
+    records: [{ key: 'name', label: 'Handling' }, { key: 'recordType', label: 'Typ' }, { key: 'caseId', label: 'Ärende' }],
+    documents: [
+      { key: 'name', label: 'Namn' }, { key: 'documentType', label: 'Dokumenttyp' },
+      { key: 'filetype', label: 'Filtyp' }, { key: 'filesize', label: 'Storlek (byte)' },
+    ],
+    extraClass: [{ key: 'value', label: 'Värde' }],
+  };
+
+  private async loadAdminPresentations(viewKey: AdminPresentationView, objectType: string): Promise<AttributePresentation[]> {
+    const presentations = await this.request<AttributePresentation[]>(
+      `/attribute-presentations?objectType=${encodeURIComponent(objectType)}&viewKey=${encodeURIComponent(viewKey)}`,
+    );
+    this.tablePresentations.update((current) => ({ ...current, [viewKey]: presentations }));
+    return presentations;
+  }
+
+  protected adminColumnsFor(viewKey: AdminPresentationView): AdminTableColumn[] {
+    return this.columnsFromPresentations(this.tablePresentations()[viewKey] ?? [], this.adminTableDefaults[viewKey]);
+  }
+
+  private columnsFromPresentations<T extends string>(
+    presentations: readonly AttributePresentation[],
+    fallback: readonly { key: T; label: string }[],
+  ): { key: T; label: string }[] {
+    const byAttribute = new Map(presentations.map((presentation) => [presentation.attributeName, presentation]));
+    return fallback.flatMap((column, fallbackIndex) => {
+      const presentation = byAttribute.get(column.key);
+      if (presentation && !presentation.isVisible) return [];
+      return [{
+        ...column,
+        label: presentation?.labelOverride?.trim() || presentation?.label || column.label,
+        displayOrder: presentation?.displayOrder ?? fallbackIndex + 1,
+        fallbackIndex,
+      }];
+    }).sort((left, right) => left.displayOrder - right.displayOrder || left.fallbackIndex - right.fallbackIndex)
+      .map(({ key, label }) => ({ key, label }));
+  }
+
+  protected adminCellText(viewKey: AdminPresentationView, item: unknown, key: string): string {
+    const row = item as Record<string, unknown>;
+    const value = row[key];
+    if (viewKey === 'relations' && (key === 'sourceId' || key === 'targetId')) return this.objectLabel(String(value ?? ''));
+    if (viewKey === 'relations' && key === 'relationType') {
+      return `${value || '—'}${row['automatic'] ? ' (automatisk)' : ''}`;
+    }
+    if (viewKey === 'groups' && key === 'administratorFullName') return String(value || row['administratorUsername'] || '—');
+    if (viewKey === 'groupMembers' && key === 'fullName') return String(value || '—');
+    if (viewKey === 'users' && key === 'roles') return Array.isArray(value) ? value.join(', ') || 'Ingen roll' : 'Ingen roll';
+    if (viewKey === 'timetables' && key === 'isSubtemplate') return value === null ? '—' : '';
+    if (viewKey === 'fieldTemplates' && key === 'isBlockingDistribution') return '';
+    if (viewKey === 'searchResults' && key === 'diaryNumber') {
+      return row['objectType'] === 'base_case' ? String(value || '(utan diarienummer)') : '—';
+    }
+    if (viewKey === 'searchResults' && key === 'name') {
+      return row['objectType'] === 'base_record' || row['objectType'] === 'base_document'
+        ? String(value || '(utan namn)') : '—';
+    }
+    if (viewKey === 'records' && key === 'caseId') return value !== this.selectedCaseId() ? 'Kopplad' : 'Aktuellt ärende';
+    return value === null || value === undefined || value === '' ? '—' : String(value);
+  }
+
+  protected adminCellShowsCheck(viewKey: AdminPresentationView, item: unknown, key: string): boolean {
+    const row = item as Record<string, unknown>;
+    return (viewKey === 'timetables' && key === 'isSubtemplate' && row[key] === true)
+      || (viewKey === 'fieldTemplates' && key === 'isBlockingDistribution' && row[key] === true);
+  }
+  protected selectedFieldTemplate: FieldTemplate | null = null;
+  protected fieldTemplateForm = this.emptyFieldTemplateForm();
+  protected selectedTimetableActivity: TimetableActivity | null = null;
+  private readonly activityColumnLabels: Partial<Record<keyof TimetableActivity, string>> = {
+    objectName: 'Namn', description: 'Beskrivning', owner: 'Ägare', fromDate: 'Från datum', toDate: 'Till datum',
+    externalId: 'Externt ID', sortOrder: 'Sorteringsordning', isExternallyControlled: 'Externt styrd',
+    direction: 'Riktning', numberOfDays: 'Antal dagar', level: 'Nivå', roleCode: 'Roll',
+    externalCategory: 'Extern kategori', subtemplateAnchor: 'Delmall', timeTableActivityKeyCode: 'Aktivitet',
+    timetableActivityTypeCode: 'Aktivitetstyp', timetableId: 'Tidtabells-ID', timeTableName: 'Tidtabellsnamn',
+  };
+  private readonly defaultActivityColumns: { key: keyof TimetableActivity; label: string }[] = [
+    { key: 'objectName', label: 'Namn' }, { key: 'description', label: 'Beskrivning' },
+    { key: 'externalId', label: 'Externt ID' }, { key: 'isExternallyControlled', label: 'Externt styrd' },
+    { key: 'numberOfDays', label: 'Antal dagar' },
+    { key: 'level', label: 'Nivå' }, { key: 'roleCode', label: 'Roll' },
+    { key: 'externalCategory', label: 'Extern kategori' }, { key: 'subtemplateAnchor', label: 'Delmall' },
+    { key: 'timeTableActivityKeyCode', label: 'Aktivitet' }, { key: 'timetableActivityTypeCode', label: 'Aktivitetstyp' },
+    { key: 'timetableId', label: 'Tidtabells-ID' }, { key: 'timeTableName', label: 'Tidtabellsnamn' },
+  ];
+  protected activityColumns = [...this.defaultActivityColumns];
   protected selectedValueList: ValueListDefinition | null = null;
   protected listName = '';
   protected listDescription = '';
+  protected listCode = '';
   protected listValue = '';
+  protected valueListTab: ValueListTab = 'values';
+  protected valueListSearchDraft = '';
+  protected valueListSearch = '';
+  protected valueListSortKey: ValueListSortKey = 'value';
+  protected valueListSortDirection: 'asc' | 'desc' = 'asc';
+  protected tableSorts: Record<string, TableSort> = Object.create(null);
   protected openMenu: Menu | null = null;
   protected adminPanel: AdminPanel = null;
   private lastSearchQuery = '';
@@ -231,12 +530,41 @@ export class App {
     afterNextRender(() => {
       this.token = sessionStorage.getItem('cassisToken') || '';
       this.username.set(sessionStorage.getItem('cassisUsername') || '');
-      if (this.token && this.username()) void this.run(() => this.refresh());
+      if (this.token && this.username()) void this.run(async () => {
+        await this.refresh();
+        this.restoreConversationTab();
+      });
     });
   }
 
   protected get editing(): boolean {
-    return this.caseMode !== 'view' || this.recordMode !== 'view' || Boolean(this.documentRecordId || this.editingDocument);
+    return this.caseDraftChanged || this.recordMode !== 'view' || Boolean(this.documentRecordId || this.editingDocument);
+  }
+
+  private get caseDraftChanged(): boolean {
+    if (this.caseMode === 'view') return false;
+    if (this.caseMode === 'create') {
+      return Boolean(this.caseForm.diaryNumber || this.caseForm.classification || this.caseForm.caseSentence
+        || this.caseForm.extraclass || this.caseExtraValues.length);
+    }
+    const original = this.selectedCase();
+    if (!original) return true;
+    const extraValues = this.isMultiValueAttribute('base_case', 'extraclass') && this.valueLists()['extraclass']
+      ? this.caseExtraValues
+      : this.caseForm.extraclass.split('\n').map((value) => value.trim()).filter(Boolean);
+    return this.caseForm.diaryNumber !== original.diaryNumber
+      || this.caseForm.classification !== original.classification
+      || this.caseForm.caseSentence !== original.caseSentence
+      || this.caseForm.extraclass !== original.extraclass.join('\n')
+      || extraValues.length !== original.extraclass.length
+      || extraValues.some((value, index) => value !== original.extraclass[index]);
+  }
+
+  private confirmDiscardCaseDraft(): boolean {
+    if (!this.caseDraftChanged) return true;
+    if (!confirm('Kasta osparade ändringar i ärendet?')) return false;
+    this.cancelCase();
+    return true;
   }
 
   protected toggleMenu(menu: Menu): void {
@@ -271,24 +599,146 @@ export class App {
   }
 
   protected showSearch(input: HTMLInputElement): void {
+    if (!this.confirmDiscardCaseDraft()) return;
+    if (this.caseMode !== 'view') this.cancelCase();
     this.adminPanel = null;
+    this.conversationVisible.set(false);
+    this.searchVisible.set(true);
     this.closeMenu();
-    input.focus();
+    setTimeout(() => input.focus());
   }
 
   protected showAdmin(panel: Exclude<AdminPanel, null>): void {
-    if (panel === 'users' && this.adminPanel !== 'users') void this.run(() => this.loadUsers());
-    if (panel === 'relations' && this.adminPanel !== 'relations') {
-      void this.run(async () => this.setRelations(await this.request<Relation[]>('/relations')));
+    if (!this.confirmDiscardCaseDraft()) return;
+    if (this.caseMode === 'create') this.cancelCase();
+    this.searchVisible.set(false);
+    this.conversationVisible.set(false);
+    if (panel === 'users' && this.adminPanel !== 'users') {
+      void this.run(async () => Promise.all([
+        this.loadUsers(), this.loadAdminPresentations('users', 'cassis_users'),
+      ]).then(() => undefined));
     }
-    if (panel === 'valueLists' && this.adminPanel !== 'valueLists') void this.run(() => this.loadValueListDefinitions());
+    if (panel === 'relations' && this.adminPanel !== 'relations') {
+      void this.run(async () => {
+        const [relations, roles, users, groups] = await Promise.all([
+          this.request<Relation[]>('/relations'),
+          this.request<RoleObject[]>('/roles'),
+          this.request<GroupUser[]>('/roles/users'),
+          this.request<CassisGroup[]>('/groups'),
+          this.loadAdminPresentations('relations', 'cassis_relations'),
+        ]);
+        this.relationRoles.set(roles);
+        this.relationUsers.set(users);
+        this.groups.set(groups);
+        this.setRelations(relations);
+      });
+    }
+    if (panel === 'valueLists' && this.adminPanel !== 'valueLists') {
+      void this.run(async () => Promise.all([
+        this.loadValueListDefinitions(),
+        this.loadAdminPresentations('valueLists', 'cassis_valuelists'),
+        this.loadAdminPresentations('valueListValues', 'cassis_valuelistelements'),
+      ]).then(() => undefined));
+    }
+    if (panel === 'timetables' && this.adminPanel !== 'timetables') {
+      void this.run(async () => {
+        const [timetables, stewards] = await Promise.all([
+          this.request<Timetable[]>('/timetables'), this.request<string[]>('/timetable-stewards'),
+          this.loadAdminPresentations('timetables', 'cassis_timetables'),
+        ]);
+        this.timetables.set(timetables);
+        this.timetableStewards.set(stewards);
+        this.timetablesLoaded.set(true);
+      });
+    }
+    if (panel === 'roles' && this.adminPanel !== 'roles') {
+      void this.run(async () => {
+        const [roles, users] = await Promise.all([
+          this.request<RoleObject[]>('/roles'), this.request<GroupUser[]>('/roles/users'),
+          this.loadAdminPresentations('roles', 'cassis_roles'),
+          this.loadAdminPresentations('roleMembers', 'cassis_roles'),
+        ]);
+        this.roles.set(roles);
+        this.roleUsers.set(users);
+        this.rolesLoaded.set(true);
+      });
+    }
+    if (panel === 'groups' && this.adminPanel !== 'groups') {
+      void this.run(async () => {
+        const [groups, users] = await Promise.all([
+          this.request<CassisGroup[]>('/groups'), this.request<GroupUser[]>('/groups/users'),
+          this.loadAdminPresentations('groups', 'cassis_groups'),
+          this.loadAdminPresentations('groupMembers', 'cassis_group_members'),
+        ]);
+        this.groups.set(groups);
+        this.groupUsers.set(users);
+        this.groupsLoaded.set(true);
+      });
+    }
+    if (panel === 'fieldTemplates' && this.adminPanel !== 'fieldTemplates') {
+      void this.run(async () => {
+        const [templates, groups, values] = await Promise.all([
+          this.request<FieldTemplate[]>('/field-templates'), this.request<CassisGroup[]>('/groups'),
+          this.request<ValueListEntry[]>('/value-lists'),
+          this.loadAdminPresentations('fieldTemplates', 'cassis_field_templates'),
+        ]);
+        const roleDefinition = this.attributeDefinitions().find((definition) => definition.objectType === 'cassis_field_templates'
+          && definition.attributeName === 'roleCode' && definition.dataType === 'valueList' && definition.valueListName);
+        const processStepDefinition = this.attributeDefinitions().find((definition) => definition.objectType === 'cassis_field_templates'
+          && definition.attributeName === 'processStep' && definition.dataType === 'valueList' && definition.valueListName);
+        if (!roleDefinition?.valueListName || !processStepDefinition?.valueListName) {
+          throw new Error('Värdelistornas kopplingar saknas i attributmetadata för områdesmallar.');
+        }
+        this.fieldTemplates.set(templates);
+        this.groups.set(groups);
+        this.groupsLoaded.set(true);
+        this.fieldTemplatesLoaded.set(true);
+        this.fieldTemplateRoleValues.set(values.filter((item) => item.listName === roleDefinition.valueListName)
+          .map((item) => item.value).sort((a, b) => a.localeCompare(b, 'sv')));
+        this.fieldTemplateProcessStepValues.set(values.filter((item) => item.listName === processStepDefinition.valueListName)
+          .map((item) => item.value).sort((a, b) => a.localeCompare(b, 'sv')));
+      });
+    }
     this.adminPanel = panel;
     this.closeMenu();
   }
 
-  protected createCaseFromMenu(heading: HTMLElement): void {
-    if (!this.can('case:create') || this.busy() || this.editing) return;
+  protected openConversationTab(): void {
+    const url = new URL(window.location.href);
+    url.searchParams.set('conversation', '1');
+    const caseId = this.selectedCaseId();
+    if (caseId) url.searchParams.set('caseId', caseId);
+    else url.searchParams.delete('caseId');
+    window.open(url.toString(), '_blank');
+  }
+
+  private restoreConversationTab(): void {
+    const params = new URLSearchParams(window.location.search);
+    if (params.get('conversation') !== '1') return;
+    const caseId = params.get('caseId');
+    const selectedCase = this.cases().find((item) => item.objectId === caseId);
+    if (selectedCase) this.selectCase(selectedCase);
+    document.title = selectedCase ? `Konversation ${selectedCase.diaryNumber || '(utan diarienummer)'}` : 'Konversation';
     this.adminPanel = null;
+    this.searchVisible.set(false);
+    this.conversationVisible.set(true);
+  }
+
+  protected createCaseFromMenu(heading: HTMLElement): void {
+    if (!this.can('case:create') || this.busy()) return;
+    if (this.editing) {
+      if (!confirm('Avbryt pågående redigering och skapa ett nytt ärende?')) {
+        this.closeMenu();
+        return;
+      }
+      this.cancelCase();
+      this.cancelRecord();
+      this.cancelDocument();
+      this.cancelDocumentEdit();
+    }
+    this.adminPanel = null;
+    this.searchVisible.set(false);
+    this.conversationVisible.set(false);
     this.closeMenu();
     this.newCase();
     heading.focus();
@@ -300,6 +750,25 @@ export class App {
 
   private emptyRecord() {
     return { caseId: '', name: '', description: '', recordType: '' };
+  }
+
+  private emptyTimetableActivity() {
+    return { objectName: '', description: '', owner: '', fromDate: '', toDate: '', externalId: '',
+      sortOrder: 0, isExternallyControlled: false, direction: '', numberOfDays: 0, level: null as number | null,
+      roleCode: '', externalCategory: '', subtemplateAnchor: '', timeTableActivityKeyCode: '', timetableActivityTypeCode: '' };
+  }
+
+  private timetableActivityForm(activity: TimetableActivity | null = null) {
+    if (!activity) return this.emptyTimetableActivity();
+    return {
+      objectName: activity.objectName, description: activity.description, owner: activity.owner,
+      fromDate: activity.fromDate, toDate: activity.toDate || '', externalId: activity.externalId,
+      sortOrder: activity.sortOrder, isExternallyControlled: activity.isExternallyControlled,
+      direction: activity.direction || '', numberOfDays: activity.numberOfDays, level: activity.level,
+      roleCode: activity.roleCode, externalCategory: activity.externalCategory,
+      subtemplateAnchor: activity.subtemplateAnchor, timeTableActivityKeyCode: activity.timeTableActivityKeyCode,
+      timetableActivityTypeCode: activity.timetableActivityTypeCode,
+    };
   }
 
   private async request<T>(path: string, method = 'GET', body?: object): Promise<T> {
@@ -342,15 +811,19 @@ export class App {
       });
       this.password = '';
       this.token = result.token;
+      this.mustChangePassword.set(Boolean(result.mustChangePassword));
       this.username.set(result.username);
       sessionStorage.setItem('cassisToken', this.token);
       sessionStorage.setItem('cassisUsername', result.username);
-      await this.refresh();
+      if (!this.mustChangePassword()) await this.refresh();
     });
   }
 
   protected async logout(): Promise<void> {
     if ((this.editing || this.userDraftChanged || this.relationDraftChanged || this.valueListDraftChanged
+      || Object.values(this.timetableForm).some(Boolean) || this.timetableDetailDraftChanged
+      || this.groupDraftChanged
+      || this.fieldTemplateDraftChanged
       || [...this.conversationDrafts.values()].some((draft) => draft.newText.trim() || draft.editingId))
       && !confirm('Logga ut och kasta osparade ändringar?')) return;
     await this.run(async () => {
@@ -361,6 +834,7 @@ export class App {
 
   private clearSession(): void {
     this.token = '';
+    this.mustChangePassword.set(false);
     this.username.set('');
     sessionStorage.removeItem('cassisToken');
     sessionStorage.removeItem('cassisUsername');
@@ -369,8 +843,7 @@ export class App {
     this.documents.set([]);
     this.relations.set([]);
     this.valueLists.set({});
-    this.availableRoles.set([]);
-    this.supportedUserRoles.set([]);
+    this.attributeDefinitions.set([]);
     this.permissions.set([]);
     this.userMessage.set('');
     this.relationMessage.set('');
@@ -379,6 +852,32 @@ export class App {
     this.listDefinitions.set([]);
     this.listDefinitionsLoaded.set(false);
     this.valueListMessage.set('');
+    this.timetables.set([]);
+    this.timetablesLoaded.set(false);
+    this.timetableMessage.set('');
+    this.timetableStewards.set([]);
+    this.timetableActivities.set([]);
+    this.timetableActivityValues.set({});
+    this.groups.set([]);
+    this.groupUsers.set([]);
+    this.groupMembers.set([]);
+    this.groupsLoaded.set(false);
+    this.groupMessage.set('');
+    this.selectedGroup = null;
+    this.groupForm = this.emptyGroupForm();
+    this.groupEditForm = { administratorId: '', description: '' };
+    this.groupMemberToAdd = '';
+    this.fieldTemplates.set([]);
+    this.fieldTemplatesLoaded.set(false);
+    this.fieldTemplateRoleValues.set([]);
+    this.fieldTemplateProcessStepValues.set([]);
+    this.fieldTemplateMessage.set('');
+    this.selectedFieldTemplate = null;
+    this.fieldTemplateForm = this.emptyFieldTemplateForm();
+    this.selectedTimetable = null;
+    this.selectedTimetableActivity = null;
+    this.activityForm = this.emptyTimetableActivity();
+    this.timetableForm = { object_name: '', description: '', owner: '', fromDate: '', toDate: '', isSubtemplate: false, dataSteward: '', dataResponsible: '' };
     this.results.set([]);
     this.searched.set(false);
     this.selectedCaseId.set('');
@@ -386,6 +885,7 @@ export class App {
     this.conversationDrafts.clear();
     this.conversationPosts.set([]);
     this.conversationError.set('');
+    this.conversationVisible.set(false);
     this.openRecordIds.set(new Set());
     this.caseMode = 'view';
     this.recordMode = 'view';
@@ -402,27 +902,40 @@ export class App {
     this.searchQuery = '';
     this.lastSearchQuery = '';
     this.newUsername = '';
+    this.newFullName = '';
     this.newPassword = '';
-    this.newUserRoles = [];
     this.selectedUser = null;
     this.selectedValueList = null;
     this.listName = '';
     this.listDescription = '';
+    this.listCode = '';
     this.listValue = '';
     this.openMenu = null;
     this.adminPanel = null;
+    this.conversationVisible.set(false);
   }
 
   private async refresh(): Promise<void> {
+    const currentUser = await this.request<CurrentUser>('/me');
+    this.mustChangePassword.set(Boolean(currentUser.mustChangePassword));
+    this.permissions.set(currentUser.webPermissions ?? currentUser.permissions);
+    this.username.set(currentUser.username);
+    sessionStorage.setItem('cassisUsername', currentUser.username);
+    if (this.mustChangePassword()) return;
+
     const previousRecordCount = this.caseRecords().length;
-    const [cases, records, documents, relations, valueListEntries, bindings, currentUser] = await Promise.all([
+    const [cases, records, documents, relations, valueListEntries, bindings, attributeDefinitions] = await Promise.all([
       this.request<Case[]>('/cases'),
       this.request<RecordItem[]>('/records'),
       this.request<DocumentItem[]>('/documents'),
       this.request<Relation[]>('/relations'),
       this.request<ValueListEntry[]>('/value-lists'),
       this.request<ValueListBindings>('/value-list-bindings'),
-      this.request<CurrentUser>('/me'),
+      this.request<AttributeDefinition[]>('/attribute-definitions'),
+      this.loadAdminPresentations('searchResults', 'cassis_search_results'),
+      this.loadAdminPresentations('records', 'base_record'),
+      this.loadAdminPresentations('documents', 'base_document'),
+      this.loadAdminPresentations('extraClass', 'case_extraclass'),
     ]);
     const listsByName: Record<string, string[]> = Object.create(null);
     for (const entry of valueListEntries) {
@@ -445,9 +958,8 @@ export class App {
     this.documents.set(documents);
     this.setRelations(relations, previousRecordCount);
     this.valueLists.set(valueLists);
-    this.availableRoles.set((listsByName['userRole'] || []).sort((a, b) => a.localeCompare(b, 'sv')));
-    this.permissions.set(currentUser.permissions);
-    this.supportedUserRoles.set(currentUser.supportedUserRoles);
+    this.attributeDefinitions.set(attributeDefinitions);
+    this.permissions.set(currentUser.webPermissions ?? currentUser.permissions);
     this.username.set(currentUser.username);
     sessionStorage.setItem('cassisUsername', currentUser.username);
   }
@@ -464,6 +976,11 @@ export class App {
 
   protected can(permission: string): boolean {
     return this.permissions().includes(permission);
+  }
+
+  protected isMultiValueAttribute(objectType: string, attributeName: string): boolean {
+    return this.attributeDefinitions().some((definition) => definition.objectType === objectType
+      && definition.attributeName === attributeName && definition.isMultiValue);
   }
 
   protected get conversationDraft(): ConversationDraft {
@@ -539,13 +1056,9 @@ export class App {
     }
   }
 
-  protected toggleUserRole(role: string, selected: boolean): void {
-    this.newUserRoles = selected ? [...this.newUserRoles, role] : this.newUserRoles.filter((value) => value !== role);
-  }
-
   private get valueListDraftChanged(): boolean {
     return this.selectedValueList
-      ? this.listDescription !== this.selectedValueList.listDescription || Boolean(this.listValue)
+      ? this.listDescription !== this.selectedValueList.listDescription || Boolean(this.listCode || this.listValue)
       : Boolean(this.listName || this.listDescription);
   }
 
@@ -570,7 +1083,13 @@ export class App {
     this.selectedValueList = list;
     this.listName = list.listName;
     this.listDescription = list.listDescription;
+    this.listCode = '';
     this.listValue = '';
+    this.valueListTab = 'values';
+    this.valueListSearchDraft = '';
+    this.valueListSearch = '';
+    this.valueListSortKey = 'value';
+    this.valueListSortDirection = 'asc';
     this.valueListMessage.set('');
   }
 
@@ -579,8 +1098,151 @@ export class App {
     this.selectedValueList = null;
     this.listName = '';
     this.listDescription = '';
+    this.listCode = '';
     this.listValue = '';
+    this.valueListTab = 'values';
+    this.valueListSearchDraft = '';
+    this.valueListSearch = '';
     this.valueListMessage.set('');
+  }
+
+  protected async deleteValueList(): Promise<void> {
+    const list = this.selectedValueList;
+    if (!list || this.busy() || !confirm(`Ta bort värdelistan ${list.listName}?`)) return;
+    await this.run(async () => {
+      await this.request<void>(`/value-list-definitions/${list.objectId}`, 'DELETE');
+      this.listDefinitions.set(this.listDefinitions().filter((item) => item.objectId !== list.objectId));
+      this.selectedValueList = null;
+      this.listName = '';
+      this.listDescription = '';
+      this.listCode = '';
+      this.listValue = '';
+      this.valueListTab = 'values';
+      this.valueListSearchDraft = '';
+      this.valueListSearch = '';
+      this.valueListMessage.set(`Värdelistan ${list.listName} har tagits bort.`);
+    });
+  }
+
+  protected selectValueListTab(tab: ValueListTab): void {
+    this.valueListTab = tab;
+  }
+
+  protected searchValueList(): void {
+    this.valueListSearch = this.valueListSearchDraft;
+  }
+
+  protected sortValueListBy(key: ValueListSortKey): void {
+    if (this.valueListSortKey === key) {
+      this.valueListSortDirection = this.valueListSortDirection === 'asc' ? 'desc' : 'asc';
+      return;
+    }
+    this.valueListSortKey = key;
+    this.valueListSortDirection = 'asc';
+  }
+
+  protected visibleValueListValues(list: ValueListDefinition): ValueListElement[] {
+    const query = this.valueListSearch.trim().toLocaleLowerCase('sv');
+    const direction = this.valueListSortDirection === 'asc' ? 1 : -1;
+    return list.values
+      .filter((entry) => !query || `${entry.code} ${entry.value}`.toLocaleLowerCase('sv').includes(query))
+      .sort((left, right) => left[this.valueListSortKey].localeCompare(right[this.valueListSortKey], 'sv') * direction);
+  }
+
+  protected sortTable(table: string, key: string): void {
+    const current = this.tableSorts[table];
+    this.tableSorts = {
+      ...this.tableSorts,
+      [table]: {
+        key,
+        direction: current?.key === key && current.direction === 'asc' ? 'desc' : 'asc',
+      },
+    };
+  }
+
+  protected tableSortAria(table: string, key: string): 'none' | 'ascending' | 'descending' {
+    const sort = this.tableSorts[table];
+    if (!sort || sort.key !== key) return 'none';
+    return sort.direction === 'asc' ? 'ascending' : 'descending';
+  }
+
+  protected tableSortIndicator(table: string, key: string): string {
+    const sort = this.tableSorts[table];
+    if (!sort || sort.key !== key) return '↕';
+    return sort.direction === 'asc' ? '↑' : '↓';
+  }
+
+  protected sortedTableRows<T>(table: string, rows: readonly T[]): T[] {
+    const sort = this.tableSorts[table];
+    if (!sort) return [...rows];
+    const direction = sort.direction === 'asc' ? 1 : -1;
+    return [...rows].sort((left, right) => {
+      const leftRow = left as Record<string, unknown>;
+      const rightRow = right as Record<string, unknown>;
+      const leftValue = table === 'relations' && (sort.key === 'sourceId' || sort.key === 'targetId')
+        ? this.objectLabel(String(leftRow[sort.key] ?? ''))
+        : leftRow[sort.key];
+      const rightValue = table === 'relations' && (sort.key === 'sourceId' || sort.key === 'targetId')
+        ? this.objectLabel(String(rightRow[sort.key] ?? ''))
+        : rightRow[sort.key];
+      return this.compareTableValues(leftValue, rightValue) * direction;
+    });
+  }
+
+  private filteredAdminRows<T>(table: string, rows: readonly T[], query: string, values: (row: T) => unknown[]): T[] {
+    const normalized = query.trim().toLocaleLowerCase('sv');
+    const filtered = normalized ? rows.filter((row) => values(row).some((value) =>
+      String(value ?? '').toLocaleLowerCase('sv').includes(normalized))) : rows;
+    return this.sortedTableRows(table, filtered);
+  }
+
+  protected visibleTimetables(): Timetable[] {
+    return this.filteredAdminRows('timetables', this.timetables(), this.adminListSearch.timetables, (item) => [
+      item.object_name, item.description, item.owner, item.fromDate, item.toDate,
+      item.isSubtemplate === true ? 'Ja' : item.isSubtemplate === null ? '—' : '', item.dataSteward, item.dataResponsible,
+    ]);
+  }
+
+  protected visibleRelations(): Relation[] {
+    return this.filteredAdminRows('relations', this.relations(), this.adminListSearch.relations, (item) => [
+      this.objectLabel(item.sourceId), this.objectLabel(item.targetId), item.objectTypes, item.relationType,
+      item.automatic ? 'automatisk' : '',
+    ]);
+  }
+
+  protected visibleFieldTemplates(): FieldTemplate[] {
+    return this.filteredAdminRows('fieldTemplates', this.fieldTemplates(), this.adminListSearch.fieldTemplates, (item) => [
+      item.object_name, item.description, item.processStep, item.isBlockingDistribution ? 'Ja' : '',
+      item.roleCode, item.distributionGroupName,
+    ]);
+  }
+
+  protected visibleGroups(): CassisGroup[] {
+    return this.filteredAdminRows('groups', this.groups(), this.adminListSearch.groups, (item) => [
+      item.name, item.administratorFullName, item.administratorUsername, item.description,
+    ]);
+  }
+
+  protected visibleValueListDefinitions(): ValueListDefinition[] {
+    return this.filteredAdminRows('valueLists', this.listDefinitions(), this.adminListSearch.valueLists, (item) => [
+      item.listName, item.listDescription,
+    ]);
+  }
+
+  protected sortedCaseExtraValues(): { value: string; index: number }[] {
+    const rows = this.caseExtraValues.map((value, index) => ({ value, index }));
+    const sort = this.tableSorts['extraClass'];
+    if (!sort) return rows;
+    const direction = sort.direction === 'asc' ? 1 : -1;
+    return rows.sort((left, right) => this.compareTableValues(left[sort.key as 'value' | 'index'], right[sort.key as 'value' | 'index']) * direction);
+  }
+
+  private compareTableValues(left: unknown, right: unknown): number {
+    if (left === right) return 0;
+    if (left === null || left === undefined) return -1;
+    if (right === null || right === undefined) return 1;
+    if (typeof left === 'number' && typeof right === 'number') return left - right;
+    return String(left).localeCompare(String(right), 'sv', { numeric: true, sensitivity: 'base' });
   }
 
   protected async saveValueList(): Promise<void> {
@@ -605,6 +1267,439 @@ export class App {
     });
   }
 
+  protected async createTimetable(): Promise<void> {
+    this.timetableMessage.set('');
+    await this.run(async () => {
+      const timetable = await this.request<Timetable>('/timetables', 'POST', this.timetableForm);
+      this.timetables.update((items) => [...items, timetable]);
+      this.timetableForm = { object_name: '', description: '', owner: '', fromDate: '', toDate: '', isSubtemplate: false, dataSteward: '', dataResponsible: '' };
+      this.timetableMessage.set('Tidtabellen har skapats.');
+    });
+  }
+
+  protected async selectTimetable(timetable: Timetable): Promise<void> {
+    if (this.busy()) return;
+    if (Object.values(this.timetableForm).some(Boolean) && !confirm('Kasta osparade ändringar i den nya tidtabellen?')) return;
+    await this.run(async () => {
+      const [activities, values, bindings, presentations] = await Promise.all([
+        this.request<TimetableActivity[]>(`/timetables/${timetable.objectId}/entries`),
+        this.request<ValueListEntry[]>('/value-lists'),
+        this.request<ValueListBindings>('/value-list-bindings'),
+        this.request<AttributePresentation[]>('/attribute-presentations?objectType=cassis_timetableentry_templates&viewKey=timetableActivities'),
+      ]);
+      this.tablePresentations.update((current) => ({ ...current, timetableActivities: presentations }));
+      this.activityColumns = this.activityColumnsFromPresentations(presentations);
+      const lists = bindings.cassis_timetableentry_templates;
+      this.timetableActivityValues.set({
+        roleCode: values.filter((value) => value.listName === lists.roleCode),
+        externalCategory: values.filter((value) => value.listName === lists.externalCategory),
+        timeTableActivityKeyCode: values.filter((value) => value.listName === lists.timeTableActivityKeyCode),
+        timetableActivityTypeCode: values.filter((value) => value.listName === lists.timetableActivityTypeCode),
+      });
+      this.timetableActivities.set(activities);
+      this.selectedTimetable = timetable;
+      this.selectedTimetableActivity = null;
+      this.timetableActivityEditorOpen = false;
+      this.timetableForm = { object_name: '', description: '', owner: '', fromDate: '', toDate: '', isSubtemplate: false, dataSteward: '', dataResponsible: '' };
+      this.timetableActivitySearch = '';
+      this.timetableEditForm = { object_name: timetable.object_name, description: timetable.description, owner: timetable.owner,
+        fromDate: timetable.fromDate, toDate: timetable.toDate || '', isSubtemplate: Boolean(timetable.isSubtemplate),
+        dataSteward: timetable.dataSteward || '', dataResponsible: timetable.dataResponsible || '' };
+      this.activityForm = this.emptyTimetableActivity();
+      this.timetableMessage.set('');
+    });
+  }
+
+  protected backToTimetables(): void {
+    if (this.timetableDetailDraftChanged && !confirm('Kasta osparade ändringar i tidtabellen eller aktiviteten?')) return;
+    this.selectedTimetable = null;
+    this.selectedTimetableActivity = null;
+    this.timetableActivityEditorOpen = false;
+    this.timetableActivities.set([]);
+    this.activityForm = this.emptyTimetableActivity();
+    this.timetableMessage.set('');
+  }
+
+  private get timetableDetailDraftChanged(): boolean {
+    const timetable = this.selectedTimetable;
+    if (!timetable) return false;
+    const edit = this.timetableEditForm;
+    return edit.object_name !== timetable.object_name || edit.description !== timetable.description || edit.owner !== timetable.owner
+      || edit.fromDate !== timetable.fromDate || edit.toDate !== (timetable.toDate || '')
+      || edit.isSubtemplate !== Boolean(timetable.isSubtemplate) || edit.dataSteward !== (timetable.dataSteward || '')
+      || edit.dataResponsible !== (timetable.dataResponsible || '')
+      || Object.entries(this.activityForm).some(([key, value]) => value !== this.timetableActivityForm(this.selectedTimetableActivity)[key as keyof ReturnType<App['emptyTimetableActivity']>]);
+  }
+
+  protected async saveTimetable(): Promise<void> {
+    const timetable = this.selectedTimetable;
+    if (!timetable) return;
+    this.timetableMessage.set('');
+    await this.run(async () => {
+      const updated = await this.request<Timetable>(`/timetables/${timetable.objectId}`, 'PUT', this.timetableEditForm);
+      this.selectedTimetable = updated;
+      this.timetables.update((items) => items.map((item) => item.objectId === updated.objectId ? updated : item));
+      this.timetableActivities.update((items) => items.map((item) => ({ ...item, timeTableName: updated.object_name })));
+      this.timetableMessage.set('Tidtabellen har sparats.');
+    });
+  }
+
+  protected async deleteTimetable(): Promise<void> {
+    const timetable = this.selectedTimetable;
+    if (!timetable || this.busy() || !confirm(`Ta bort tidtabellen ${timetable.object_name}?`)) return;
+    await this.run(async () => {
+      await this.request<void>(`/timetables/${timetable.objectId}`, 'DELETE');
+      this.timetables.update((items) => items.filter((item) => item.objectId !== timetable.objectId));
+      this.selectedTimetable = null;
+      this.selectedTimetableActivity = null;
+      this.timetableActivityEditorOpen = false;
+      this.timetableActivities.set([]);
+      this.timetableEditForm = { object_name: '', description: '', owner: '', fromDate: '', toDate: '', isSubtemplate: false, dataSteward: '', dataResponsible: '' };
+      this.activityForm = this.emptyTimetableActivity();
+      this.timetableMessage.set(`Tidtabellen ${timetable.object_name} har tagits bort.`);
+    });
+  }
+
+  protected async createTimetableActivity(): Promise<void> {
+    const timetable = this.selectedTimetable;
+    if (!timetable) return;
+    this.timetableMessage.set('');
+    await this.run(async () => {
+      const activity = await this.request<TimetableActivity>(`/timetables/${timetable.objectId}/entries`, 'POST', this.activityForm);
+      this.timetableActivities.update((items) => [...items, activity]);
+      this.selectedTimetableActivity = null;
+      this.timetableActivityEditorOpen = false;
+      this.activityForm = this.emptyTimetableActivity();
+      this.timetableMessage.set('Tidtabellsaktiviteten har skapats.');
+    });
+  }
+
+  protected newTimetableActivity(): void {
+    if (!this.selectedTimetable || this.busy()) return;
+    if (this.timetableDetailDraftChanged && !confirm('Kasta osparade ändringar i tidtabellen eller aktiviteten?')) return;
+    this.selectedTimetableActivity = null;
+    this.activityForm = this.emptyTimetableActivity();
+    this.timetableActivityEditorOpen = true;
+    this.timetableMessage.set('');
+  }
+
+  protected selectTimetableActivity(activity: TimetableActivity): void {
+    if (this.busy()) return;
+    if (this.timetableDetailDraftChanged && !confirm('Kasta osparade ändringar i tidtabellen eller aktiviteten?')) return;
+    this.selectedTimetableActivity = activity;
+    this.activityForm = this.timetableActivityForm(activity);
+    this.timetableActivityEditorOpen = true;
+    this.timetableMessage.set('');
+  }
+
+  protected cancelTimetableActivityEdit(): void {
+    if (this.timetableDetailDraftChanged && !confirm('Kasta osparade ändringar i aktiviteten?')) return;
+    this.selectedTimetableActivity = null;
+    this.activityForm = this.emptyTimetableActivity();
+    this.timetableActivityEditorOpen = false;
+    this.timetableMessage.set('');
+  }
+
+  protected async saveTimetableActivity(): Promise<void> {
+    const timetable = this.selectedTimetable;
+    const activity = this.selectedTimetableActivity;
+    if (!timetable || !activity) return;
+    this.timetableMessage.set('');
+    await this.run(async () => {
+      const updated = await this.request<TimetableActivity>(
+        `/timetables/${timetable.objectId}/entries/${activity.objectId}`, 'PUT', this.activityForm,
+      );
+      this.timetableActivities.update((items) => items.map((item) => item.objectId === updated.objectId ? updated : item));
+      this.selectedTimetableActivity = updated;
+      this.activityForm = this.timetableActivityForm(updated);
+      this.timetableMessage.set('Tidtabellsaktiviteten har sparats.');
+    });
+  }
+
+  protected activityCell(activity: TimetableActivity, key: keyof TimetableActivity): string {
+    const value = activity[key];
+    if (key === 'isExternallyControlled') return value ? 'Ja' : 'Nej';
+    if (key === 'subtemplateAnchor' && value) return this.timetables().find((item) => item.objectId === value)?.object_name || String(value);
+    const option = this.timetableActivityValues()[key]?.find((item) => key === 'externalCategory' ? item.value === value : item.code === value);
+    return option ? key === 'externalCategory' ? option.value : `${option.code} - ${option.value}` : value === null || value === '' ? '—' : String(value);
+  }
+
+  private activityColumnsFromPresentations(presentations: AttributePresentation[]): { key: keyof TimetableActivity; label: string }[] {
+    const fallback = this.defaultActivityColumns.map((column) => ({
+      ...column,
+      label: this.activityColumnLabels[column.key] ?? column.label,
+    }));
+    return this.columnsFromPresentations(presentations, fallback);
+  }
+
+  protected get timetableActivitySearchPlaceholder(): string {
+    return this.activityColumns.map((column) => column.label).join(', ');
+  }
+
+  protected visibleTimetableActivities(): TimetableActivity[] {
+    const query = this.timetableActivitySearch.trim().toLocaleLowerCase('sv');
+    const activities = this.timetableActivities().filter((activity) => !query || this.activityColumns.some((column) =>
+      this.activityCell(activity, column.key).toLocaleLowerCase('sv').includes(query)));
+    return this.sortedTableRows('timetableActivities', activities);
+  }
+
+  protected roleUserLabel(user: GroupUser): string {
+    return user.fullName ? `${user.fullName} (${user.username})` : user.username;
+  }
+
+  protected visibleRoles(): RoleObject[] {
+    const query = this.adminListSearch.roles.trim().toLocaleLowerCase('sv');
+    return this.roles().filter((role) => !query || `${role.objectName} ${role.administratorFullName} ${role.description}`
+      .toLocaleLowerCase('sv').includes(query));
+  }
+
+  protected async createRole(): Promise<void> {
+    this.rolesMessage.set('');
+    await this.run(async () => {
+      const role = await this.request<RoleObject>('/roles', 'POST', this.roleForm);
+      this.roles.update((items) => [...items, role].sort((a, b) => a.objectName.localeCompare(b.objectName, 'sv')));
+      this.roleForm = { objectName: '', administratorId: '', description: '' };
+      this.rolesMessage.set(`Rollen ${role.objectName} har skapats.`);
+    });
+  }
+
+  protected async selectRole(role: RoleObject): Promise<void> {
+    if (this.busy() || this.selectedRole?.objectId === role.objectId) return;
+    await this.run(async () => {
+      const members = await this.request<GroupUser[]>(`/roles/${role.objectId}/members`);
+      this.selectedRole = role;
+      this.roleMembers.set(members);
+      this.roleEditForm = { administratorId: role.administratorId || '', description: role.description };
+      this.roleMemberToAdd = '';
+      this.roleTab = 'properties';
+      this.rolesMessage.set('');
+    });
+  }
+
+  protected backToRoles(): void {
+    this.selectedRole = null;
+    this.roleMembers.set([]);
+    this.roleMemberToAdd = '';
+    this.roleEditForm = { administratorId: '', description: '' };
+  }
+
+  protected async saveRole(): Promise<void> {
+    const role = this.selectedRole;
+    if (!role) return;
+    await this.run(async () => {
+      const updated = await this.request<RoleObject>(`/roles/${role.objectId}`, 'PUT', this.roleEditForm);
+      this.selectedRole = updated;
+      this.roles.update((items) => items.map((item) => item.objectId === updated.objectId ? updated : item));
+      this.rolesMessage.set(`Rollen ${updated.objectName} har sparats.`);
+    });
+  }
+
+  protected availableRoleMembers(): GroupUser[] {
+    const memberIds = new Set(this.roleMembers().map((member) => member.id));
+    return this.roleUsers().filter((user) => !memberIds.has(user.id));
+  }
+
+  protected selectRoleMember(userId: string): void {
+    this.roleMemberToAdd = userId;
+  }
+
+  protected async addRoleMember(): Promise<void> {
+    const role = this.selectedRole;
+    if (!role || !this.roleMemberToAdd || this.busy()) return;
+    await this.run(async () => {
+      const member = await this.request<GroupUser>(`/roles/${role.objectId}/members`, 'POST', { userId: this.roleMemberToAdd });
+      this.roleMembers.update((items) => [...items, member].sort((a, b) => this.roleUserLabel(a).localeCompare(this.roleUserLabel(b), 'sv')));
+      this.roleMemberToAdd = '';
+      this.rolesMessage.set(`${this.roleUserLabel(member)} har lagts till i rollen.`);
+    });
+  }
+
+  protected async removeRoleMember(member: GroupUser): Promise<void> {
+    const role = this.selectedRole;
+    if (!role || this.busy() || !confirm(`Ta bort ${this.roleUserLabel(member)} från rollen?`)) return;
+    await this.run(async () => {
+      await this.request<void>(`/roles/${role.objectId}/members/${member.id}`, 'DELETE');
+      this.roleMembers.update((items) => items.filter((item) => item.id !== member.id));
+      this.rolesMessage.set(`${this.roleUserLabel(member)} har tagits bort från rollen.`);
+    });
+  }
+
+  private emptyGroupForm() {
+    return { name: '', administratorId: '', description: '' };
+  }
+
+  private get groupDraftChanged(): boolean {
+    if (!this.selectedGroup) return Boolean(this.groupForm.name || this.groupForm.administratorId || this.groupForm.description);
+    return this.groupEditForm.administratorId !== this.selectedGroup.administratorId
+      || this.groupEditForm.description !== this.selectedGroup.description;
+  }
+
+  protected groupUserLabel(user: GroupUser): string {
+    return user.fullName ? `${user.fullName} (${user.username})` : user.username;
+  }
+
+  protected async createGroup(): Promise<void> {
+    this.groupMessage.set('');
+    await this.run(async () => {
+      const group = await this.request<CassisGroup>('/groups', 'POST', this.groupForm);
+      this.groups.update((items) => [...items, group].sort((a, b) => a.name.localeCompare(b.name, 'sv')));
+      this.groupForm = this.emptyGroupForm();
+      this.groupMessage.set(`Gruppen ${group.name} har skapats.`);
+    });
+  }
+
+  protected async selectGroup(group: CassisGroup): Promise<void> {
+    if (this.busy() || this.selectedGroup?.objectId === group.objectId) return;
+    if (this.groupDraftChanged && !confirm('Kasta osparade gruppändringar?')) return;
+    await this.run(async () => {
+      const members = await this.request<GroupUser[]>(`/groups/${group.objectId}/members`);
+      this.selectedGroup = group;
+      this.groupMembers.set(members);
+      this.groupEditForm = { administratorId: group.administratorId, description: group.description };
+      this.groupMemberToAdd = '';
+      this.groupTab = 'properties';
+      this.groupMessage.set('');
+    });
+  }
+
+  protected backToGroups(): void {
+    if (this.groupDraftChanged && !confirm('Kasta osparade gruppändringar?')) return;
+    this.selectedGroup = null;
+    this.groupMembers.set([]);
+    this.groupMemberToAdd = '';
+    this.groupEditForm = { administratorId: '', description: '' };
+    this.groupMessage.set('');
+  }
+
+  protected async saveGroup(): Promise<void> {
+    const group = this.selectedGroup;
+    if (!group) return;
+    this.groupMessage.set('');
+    await this.run(async () => {
+      const updated = await this.request<CassisGroup>(`/groups/${group.objectId}`, 'PUT', this.groupEditForm);
+      this.selectedGroup = updated;
+      this.groups.update((items) => items.map((item) => item.objectId === updated.objectId ? updated : item));
+      this.groupMessage.set(`Gruppen ${updated.name} har sparats.`);
+    });
+  }
+
+  protected async deleteGroup(): Promise<void> {
+    const group = this.selectedGroup;
+    if (!group || this.busy() || !confirm(`Ta bort gruppen ${group.name}?`)) return;
+    await this.run(async () => {
+      await this.request<void>(`/groups/${group.objectId}`, 'DELETE');
+      this.groups.update((items) => items.filter((item) => item.objectId !== group.objectId));
+      this.selectedGroup = null;
+      this.groupMembers.set([]);
+      this.groupMemberToAdd = '';
+      this.groupEditForm = { administratorId: '', description: '' };
+      this.groupForm = { name: '', administratorId: '', description: '' };
+      this.groupMessage.set(`Gruppen ${group.name} har tagits bort.`);
+    });
+  }
+
+  protected async addGroupMember(): Promise<void> {
+    const group = this.selectedGroup;
+    if (!group || !this.groupMemberToAdd || this.busy()) return;
+    this.groupMessage.set('');
+    await this.run(async () => {
+      const member = await this.request<GroupUser>(`/groups/${group.objectId}/members`, 'POST', { userId: this.groupMemberToAdd });
+      this.groupMembers.update((items) => [...items, member].sort((a, b) => this.groupUserLabel(a).localeCompare(this.groupUserLabel(b), 'sv')));
+      this.groupMemberToAdd = '';
+      this.groupMessage.set(`${this.groupUserLabel(member)} har lagts till i gruppen.`);
+    });
+  }
+
+  protected selectGroupMember(userId: string): void {
+    this.groupMemberToAdd = userId;
+  }
+
+  protected async removeGroupMember(member: GroupUser): Promise<void> {
+    const group = this.selectedGroup;
+    if (!group || this.busy() || !confirm(`Ta bort ${this.groupUserLabel(member)} från gruppen?`)) return;
+    this.groupMessage.set('');
+    await this.run(async () => {
+      await this.request<void>(`/groups/${group.objectId}/members/${member.id}`, 'DELETE');
+      this.groupMembers.update((items) => items.filter((item) => item.id !== member.id));
+      this.groupMessage.set(`${this.groupUserLabel(member)} har tagits bort från gruppen.`);
+    });
+  }
+
+  protected availableGroupMembers(): GroupUser[] {
+    const memberIds = new Set(this.groupMembers().map((member) => member.id));
+    return this.groupUsers().filter((user) => !memberIds.has(user.id));
+  }
+
+  private emptyFieldTemplateForm() {
+    return { object_name: '', description: '', processStep: '', isBlockingDistribution: false, roleCode: '', distributionGroup: '' };
+  }
+
+  private get fieldTemplateDraftChanged(): boolean {
+    if (!this.selectedFieldTemplate) {
+      return Boolean(this.fieldTemplateForm.object_name || this.fieldTemplateForm.description || this.fieldTemplateForm.processStep
+        || this.fieldTemplateForm.isBlockingDistribution || this.fieldTemplateForm.roleCode
+        || this.fieldTemplateForm.distributionGroup);
+    }
+    const original = this.selectedFieldTemplate;
+    return this.fieldTemplateForm.object_name !== original.object_name || this.fieldTemplateForm.description !== original.description
+      || this.fieldTemplateForm.processStep !== original.processStep
+      || this.fieldTemplateForm.isBlockingDistribution !== original.isBlockingDistribution
+      || this.fieldTemplateForm.roleCode !== original.roleCode || this.fieldTemplateForm.distributionGroup !== original.distributionGroup;
+  }
+
+  protected selectFieldTemplate(template: FieldTemplate): void {
+    if (this.busy() || this.selectedFieldTemplate?.objectId === template.objectId) return;
+    if (this.fieldTemplateDraftChanged && !confirm('Kasta osparade områdesmalländringar?')) return;
+    this.selectedFieldTemplate = template;
+    this.fieldTemplateForm = {
+      object_name: template.object_name, description: template.description, processStep: template.processStep,
+      isBlockingDistribution: template.isBlockingDistribution,
+      roleCode: template.roleCode, distributionGroup: template.distributionGroup,
+    };
+    this.fieldTemplateMessage.set('');
+  }
+
+  protected newFieldTemplate(): void {
+    if (this.fieldTemplateDraftChanged && !confirm('Kasta osparade områdesmalländringar?')) return;
+    this.selectedFieldTemplate = null;
+    this.fieldTemplateForm = this.emptyFieldTemplateForm();
+    this.fieldTemplateMessage.set('');
+  }
+
+  protected async saveFieldTemplate(): Promise<void> {
+    const previous = this.selectedFieldTemplate;
+    this.fieldTemplateMessage.set('');
+    await this.run(async () => {
+      const template = await this.request<FieldTemplate>(previous ? `/field-templates/${previous.objectId}` : '/field-templates',
+        previous ? 'PUT' : 'POST', this.fieldTemplateForm);
+      this.fieldTemplates.set([...this.fieldTemplates().filter((item) => item.objectId !== template.objectId), template]
+        .sort((a, b) => a.object_name.localeCompare(b.object_name, 'sv')));
+      if (previous) {
+        this.selectedFieldTemplate = template;
+        this.fieldTemplateForm = {
+          object_name: template.object_name, description: template.description, processStep: template.processStep,
+          isBlockingDistribution: template.isBlockingDistribution,
+          roleCode: template.roleCode, distributionGroup: template.distributionGroup,
+        };
+      } else {
+        this.fieldTemplateForm = this.emptyFieldTemplateForm();
+      }
+      this.fieldTemplateMessage.set(`Områdesmallen ${template.object_name} har ${previous ? 'sparats' : 'skapats'}.`);
+    });
+  }
+
+  protected async deleteFieldTemplate(): Promise<void> {
+    const template = this.selectedFieldTemplate;
+    if (!template || this.busy() || !confirm(`Ta bort områdesmallen ${template.object_name}?`)) return;
+    await this.run(async () => {
+      await this.request<void>(`/field-templates/${template.objectId}`, 'DELETE');
+      this.fieldTemplates.set(this.fieldTemplates().filter((item) => item.objectId !== template.objectId));
+      this.selectedFieldTemplate = null;
+      this.fieldTemplateForm = this.emptyFieldTemplateForm();
+      this.fieldTemplateMessage.set(`Områdesmallen ${template.object_name} har tagits bort.`);
+    });
+  }
+
   protected async addListValue(): Promise<void> {
     const list = this.selectedValueList;
     if (!list) return;
@@ -613,10 +1708,13 @@ export class App {
         !confirm(`Listan används av ${fieldsWithFreeText.join(', ')}. Det första värdet aktiverar validering och befintliga värden utanför listan måste ändras innan objekten kan sparas. Fortsätta?`)) return;
     this.valueListMessage.set('');
     await this.run(async () => {
-      const value = await this.request<ValueListElement>(`/value-list-definitions/${list.objectId}/values`, 'POST', { value: this.listValue });
+      const value = await this.request<ValueListElement>(`/value-list-definitions/${list.objectId}/values`, 'POST', {
+        code: this.listCode, value: this.listValue,
+      });
       const updated = { ...list, values: [...list.values, value].sort((a, b) => a.value.localeCompare(b.value, 'sv')) };
       this.selectedValueList = updated;
       this.listDefinitions.set(this.listDefinitions().map((entry) => entry.objectId === list.objectId ? updated : entry));
+      this.listCode = '';
       this.listValue = '';
       this.valueListMessage.set(value.supported ? 'Värdet har lagts till.' : 'Värdet har lagts till, men rollen kan inte användas förrän rättigheter har definierats.');
       await this.refresh();
@@ -629,10 +1727,9 @@ export class App {
   }
 
   private get userDraftChanged(): boolean {
-    if (!this.selectedUser) return Boolean(this.newUsername || this.newPassword || this.newUserRoles.length);
-    return this.newUsername !== this.selectedUser.username || Boolean(this.newPassword)
-      || this.newUserRoles.length !== this.selectedUser.roles.length
-      || this.newUserRoles.some((role) => !this.selectedUser!.roles.includes(role));
+    if (!this.selectedUser) return Boolean(this.newUsername || this.newFullName || this.newPassword || this.newUserMustChangePassword);
+    return this.newUsername !== this.selectedUser.username || this.newFullName !== this.selectedUser.fullName || Boolean(this.newPassword)
+      || this.newUserMustChangePassword !== Boolean(this.selectedUser.mustChangePassword)
   }
 
   protected selectUser(user: ManagedUser): void {
@@ -640,8 +1737,9 @@ export class App {
     if (this.userDraftChanged && !confirm('Kasta osparade ändringar i användarformuläret?')) return;
     this.selectedUser = user;
     this.newUsername = user.username;
+    this.newFullName = user.fullName;
     this.newPassword = '';
-    this.newUserRoles = [...user.roles];
+    this.newUserMustChangePassword = Boolean(user.mustChangePassword);
     this.userMessage.set('');
   }
 
@@ -654,8 +1752,9 @@ export class App {
   private resetUserForm(): void {
     this.selectedUser = null;
     this.newUsername = '';
+    this.newFullName = '';
     this.newPassword = '';
-    this.newUserRoles = [];
+    this.newUserMustChangePassword = false;
   }
 
   protected async saveUser(): Promise<void> {
@@ -664,7 +1763,9 @@ export class App {
       const previous = this.selectedUser;
       const body = {
         username: this.newUsername.trim(),
-        roles: this.newUserRoles,
+        fullName: this.newFullName.trim(),
+        ...(this.newUserMustChangePassword || (previous && Boolean(previous.mustChangePassword) !== this.newUserMustChangePassword)
+          ? { mustChangePassword: this.newUserMustChangePassword } : {}),
         ...(this.newPassword ? { password: this.newPassword } : {}),
       };
       const user = await this.request<ManagedUser>(previous ? `/users/${previous.id}` : '/users', previous ? 'PUT' : 'POST', body);
@@ -674,7 +1775,8 @@ export class App {
       if (previous) {
         this.selectedUser = user;
         this.newUsername = user.username;
-        this.newUserRoles = [...user.roles];
+        this.newFullName = user.fullName;
+        this.newUserMustChangePassword = Boolean(user.mustChangePassword);
       } else {
         this.resetUserForm();
       }
@@ -683,14 +1785,62 @@ export class App {
         const current = await this.request<CurrentUser>('/me');
         this.username.set(current.username);
         sessionStorage.setItem('cassisUsername', current.username);
-        this.permissions.set(current.permissions);
-        this.supportedUserRoles.set(current.supportedUserRoles);
+        this.permissions.set(current.webPermissions ?? current.permissions);
         if (!this.can('user:create')) {
           this.adminPanel = null;
           this.users.set([]);
           this.resetUserForm();
         }
       }
+    });
+  }
+
+  protected async changeRequiredPassword(): Promise<void> {
+    if (this.changePassword !== this.changePasswordConfirm) {
+      this.error.set('Lösenorden är inte lika.');
+      return;
+    }
+    await this.run(async () => {
+      await this.request<{ mustChangePassword: boolean }>('/auth/change-password', 'POST', { password: this.changePassword });
+      this.changePassword = '';
+      this.changePasswordConfirm = '';
+      this.mustChangePassword.set(false);
+      await this.refresh();
+    });
+  }
+
+  protected async saveBulkUsers(): Promise<void> {
+    this.userMessage.set('');
+    const users = this.bulkUsersText.split(/\r?\n/).map((line) => line.trim()).filter(Boolean).map((line, index) => {
+      const parts = line.split('|').map((part) => part.trim());
+      if (parts.length !== 2) throw new Error(`Rad ${index + 1}: använd formatet användarnamn | fullständigt namn`);
+      return { username: parts[0], fullName: parts[1] };
+    });
+    await this.run(async () => {
+      const created = await this.request<ManagedUser[]>('/users/bulk', 'POST', {
+        defaultPassword: this.bulkDefaultPassword,
+        users,
+      });
+      this.users.set([...this.users(), ...created].sort((a, b) => a.username.localeCompare(b.username, 'sv')));
+      this.bulkUsersText = '';
+      this.bulkDefaultPassword = '';
+      this.userMessage.set(`${created.length} användare har skapats och måste byta lösenord vid första inloggning.`);
+    });
+  }
+
+  protected visibleUsers(): ManagedUser[] {
+    const query = this.userSearch.trim().toLocaleLowerCase('sv');
+    return this.sortedTableRows('users', this.users().filter((user) =>
+      !query || `${user.username} ${user.fullName} ${user.roles.join(' ')}`.toLocaleLowerCase('sv').includes(query)));
+  }
+
+  protected async deleteListedUser(user: ManagedUser): Promise<void> {
+    if (!user || user.username === this.username() || !confirm(`Ta bort användaren ${user.username}?`)) return;
+    await this.run(async () => {
+      await this.request<void>(`/users/${user.id}`, 'DELETE');
+      this.users.set(this.users().filter((item) => item.id !== user.id));
+      if (this.selectedUser?.id === user.id) this.resetUserForm();
+      this.userMessage.set(`Användaren ${user.username} har tagits bort.`);
     });
   }
 
@@ -712,6 +1862,10 @@ export class App {
   }
 
   protected selectResult(result: SearchResult): void {
+    if (this.busy()) return;
+    if (!this.confirmDiscardCaseDraft()) return;
+    if (this.caseMode !== 'view') this.cancelCase();
+    if (this.editing) return;
     this.error.set('');
     if (result.objectType === 'base_case') {
       const item = this.cases().find((entry) => entry.objectId === result.objectId);
@@ -1095,7 +2249,10 @@ export class App {
 
   protected knownObject(objectId: string): boolean {
     return this.cases().some((item) => item.objectId === objectId)
-      || this.records().some((item) => item.objectId === objectId);
+      || this.records().some((item) => item.objectId === objectId)
+      || this.relationRoles().some((item) => item.objectId === objectId)
+      || this.relationUsers().some((item) => item.id === objectId)
+      || this.groups().some((item) => item.objectId === objectId);
   }
 
   protected manualCaseRelations(item: RecordItem): Relation[] {
@@ -1152,6 +2309,12 @@ export class App {
   }
 
   protected objectLabel(objectId: string): string {
+    const group = this.groups().find((item) => item.objectId === objectId);
+    if (group) return `cassis_groups: ${group.name}`;
+    const role = this.relationRoles().find((item) => item.objectId === objectId);
+    if (role) return `cassis_roles: ${role.objectName}`;
+    const user = this.relationUsers().find((item) => item.id === objectId);
+    if (user) return `cassis_users: ${user.fullName ? `${user.fullName} (${user.username})` : user.username}`;
     const item = this.cases().find((entry) => entry.objectId === objectId);
     if (item) {
       const name = [item.diaryNumber, item.caseSentence].filter(Boolean).join(' — ');

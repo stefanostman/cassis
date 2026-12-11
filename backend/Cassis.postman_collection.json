@@ -1,0 +1,405 @@
+{
+  "info": {
+    "name": "Cassis API",
+    "description": "All 47 operations from backend/openapi.yaml. Before use, set the collection variable password to a real account password. Run POST Login first; its test script stores the token. Set list variables to values available in the target database. For document upload, choose a local file in the file form field.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "auth": {
+    "type": "bearer",
+    "bearer": [
+      { "key": "token", "value": "{{token}}", "type": "string" }
+    ]
+  },
+  "variable": [
+    { "key": "baseUrl", "value": "http://localhost:3000/api", "type": "string" },
+    { "key": "token", "value": "", "type": "string" },
+    { "key": "username", "value": "cassis_admin", "type": "string" },
+    { "key": "password", "value": "", "type": "string" },
+    { "key": "fullName", "value": "Adam Administratör", "type": "string" },
+    { "key": "newUsername", "value": "postman.test", "type": "string" },
+    { "key": "caseId", "value": "00000000-0000-4000-8000-000000000001", "type": "string" },
+    { "key": "recordId", "value": "00000000-0000-4000-8000-000000000002", "type": "string" },
+    { "key": "documentId", "value": "00000000-0000-4000-8000-000000000003", "type": "string" },
+    { "key": "userId", "value": "00000000-0000-4000-8000-000000000004", "type": "string" },
+    { "key": "relationId", "value": "00000000-0000-4000-8000-000000000005", "type": "string" },
+    { "key": "postId", "value": "00000000-0000-4000-8000-000000000006", "type": "string" },
+    { "key": "timetableId", "value": "00000000-0000-4000-8000-000000000007", "type": "string" },
+    { "key": "activityId", "value": "00000000-0000-4000-8000-000000000008", "type": "string" },
+    { "key": "valueListId", "value": "00000000-0000-4000-8000-000000000009", "type": "string" },
+    { "key": "classification", "value": "1.2.3", "type": "string" },
+    { "key": "extraClass", "value": "extraklass 1", "type": "string" },
+    { "key": "recordType", "value": "Beslut", "type": "string" },
+    { "key": "documentType", "value": "Beslut", "type": "string" },
+    { "key": "externalCategory", "value": "Beslut", "type": "string" },
+    { "key": "roleCode", "value": "RMS", "type": "string" },
+    { "key": "activityKeyCode", "value": "2001", "type": "string" },
+    { "key": "activityTypeCode", "value": "1", "type": "string" },
+    { "key": "dataSteward", "value": "Adam Administratör", "type": "string" },
+    { "key": "searchQuery", "value": "postman", "type": "string" },
+    { "key": "documentFile", "value": "", "type": "string" }
+  ],
+  "item": [
+    {
+      "name": "System",
+      "item": [
+        {
+          "name": "GET Health",
+          "request": { "method": "GET", "auth": { "type": "noauth" }, "url": "{{baseUrl}}/health" }
+        },
+        {
+          "name": "GET Test messages",
+          "request": { "method": "GET", "auth": { "type": "noauth" }, "url": "{{baseUrl}}/test-messages" }
+        }
+      ]
+    },
+    {
+      "name": "Authentication",
+      "item": [
+        {
+          "name": "POST Login (stores token)",
+          "request": {
+            "method": "POST",
+            "auth": { "type": "noauth" },
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\"username\":\"{{username}}\",\"password\":\"{{password}}\"}", "options": { "raw": { "language": "json" } } },
+            "url": "{{baseUrl}}/auth/login"
+          },
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": ["if (pm.response.code === 200) {", "  const token = pm.response.json().token;", "  pm.collectionVariables.set('token', token);", "  if (pm.environment.get('token') !== undefined) pm.environment.set('token', token);", "}"] } }]
+        },
+        {
+          "name": "POST Logout",
+          "request": { "method": "POST", "url": "{{baseUrl}}/auth/logout" },
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": ["if (pm.response.code === 204) {", "  pm.collectionVariables.set('token', '');", "  if (pm.environment.get('token') !== undefined) pm.environment.set('token', '');", "}"] } }]
+        },
+        {
+          "name": "GET Current user",
+          "request": { "method": "GET", "url": "{{baseUrl}}/me" }
+        }
+      ]
+    },
+    {
+      "name": "Users",
+      "item": [
+        {
+          "name": "GET Users",
+          "request": { "method": "GET", "url": "{{baseUrl}}/users" }
+        },
+        {
+          "name": "POST Create user",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\"username\":\"postman_{{$timestamp}}\",\"fullName\":\"Postman Test User\",\"password\":\"{{password}}\",\"roles\":[\"Handläggare\"]}", "options": { "raw": { "language": "json" } } },
+            "url": "{{baseUrl}}/users"
+          },
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": ["if (pm.response.code === 201) { pm.collectionVariables.set('userId', pm.response.json().id); }"] } }]
+        },
+        {
+          "name": "PUT Update user",
+          "request": {
+            "method": "PUT",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\"username\":\"{{newUsername}}\",\"fullName\":\"Postman Test User\",\"roles\":[\"Handläggare\"]}", "options": { "raw": { "language": "json" } } },
+            "url": "{{baseUrl}}/users/{{userId}}"
+          }
+        },
+        {
+          "name": "DELETE User",
+          "request": { "method": "DELETE", "url": "{{baseUrl}}/users/{{userId}}" }
+        }
+      ]
+    },
+    {
+      "name": "Cases",
+      "item": [
+        {
+          "name": "GET Cases",
+          "request": { "method": "GET", "url": "{{baseUrl}}/cases" }
+        },
+        {
+          "name": "POST Create case",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\"diaryNumber\":\"PM-{{$timestamp}}\",\"classification\":\"{{classification}}\",\"extraclass\":[\"{{extraClass}}\"],\"caseSentence\":\"Postman example case\"}", "options": { "raw": { "language": "json" } } },
+            "url": "{{baseUrl}}/cases"
+          },
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": ["if (pm.response.code === 201) { pm.collectionVariables.set('caseId', pm.response.json().objectId); }"] } }]
+        },
+        {
+          "name": "GET Case",
+          "request": { "method": "GET", "url": "{{baseUrl}}/cases/{{caseId}}" }
+        },
+        {
+          "name": "PUT Replace case fields",
+          "request": {
+            "method": "PUT",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\"diaryNumber\":\"2026-POSTMAN-1\",\"classification\":\"{{classification}}\",\"extraclass\":[\"{{extraClass}}\"],\"caseSentence\":\"Updated Postman example case\"}", "options": { "raw": { "language": "json" } } },
+            "url": "{{baseUrl}}/cases/{{caseId}}"
+          }
+        },
+        {
+          "name": "DELETE Case",
+          "request": { "method": "DELETE", "url": "{{baseUrl}}/cases/{{caseId}}" }
+        },
+        {
+          "name": "GET Case conversation",
+          "request": { "method": "GET", "url": "{{baseUrl}}/cases/{{caseId}}/conversation" }
+        },
+        {
+          "name": "POST Conversation post",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\"body\":\"Postman conversation example\"}", "options": { "raw": { "language": "json" } } },
+            "url": "{{baseUrl}}/cases/{{caseId}}/conversation"
+          },
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": ["if (pm.response.code === 201) { pm.collectionVariables.set('postId', pm.response.json().id); }"] } }]
+        },
+        {
+          "name": "PUT Edit conversation post",
+          "request": {
+            "method": "PUT",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\"body\":\"Edited Postman conversation example\"}", "options": { "raw": { "language": "json" } } },
+            "url": "{{baseUrl}}/cases/{{caseId}}/conversation/{{postId}}"
+          }
+        }
+      ]
+    },
+    {
+      "name": "Records",
+      "item": [
+        {
+          "name": "GET Records",
+          "request": { "method": "GET", "url": "{{baseUrl}}/records" }
+        },
+        {
+          "name": "POST Create record",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\"caseId\":\"{{caseId}}\",\"name\":\"Postman example record\",\"description\":\"Example record created from Postman\",\"recordType\":\"{{recordType}}\"}", "options": { "raw": { "language": "json" } } },
+            "url": "{{baseUrl}}/records"
+          },
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": ["if (pm.response.code === 201) { pm.collectionVariables.set('recordId', pm.response.json().objectId); }"] } }]
+        },
+        {
+          "name": "GET Record",
+          "request": { "method": "GET", "url": "{{baseUrl}}/records/{{recordId}}" }
+        },
+        {
+          "name": "PUT Replace record fields",
+          "request": {
+            "method": "PUT",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\"caseId\":\"{{caseId}}\",\"name\":\"Updated Postman record\",\"description\":\"Updated example record\",\"recordType\":\"{{recordType}}\"}", "options": { "raw": { "language": "json" } } },
+            "url": "{{baseUrl}}/records/{{recordId}}"
+          }
+        },
+        {
+          "name": "DELETE Record",
+          "request": { "method": "DELETE", "url": "{{baseUrl}}/records/{{recordId}}" }
+        }
+      ]
+    },
+    {
+      "name": "Documents",
+      "item": [
+        {
+          "name": "GET Documents",
+          "request": { "method": "GET", "url": "{{baseUrl}}/documents" }
+        },
+        {
+          "name": "PUT Rename document",
+          "request": {
+            "method": "PUT",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\"name\":\"Postman example document\"}", "options": { "raw": { "language": "json" } } },
+            "url": "{{baseUrl}}/documents/{{documentId}}"
+          }
+        },
+        {
+          "name": "DELETE Document",
+          "request": { "method": "DELETE", "url": "{{baseUrl}}/documents/{{documentId}}" }
+        },
+        {
+          "name": "GET Download document",
+          "request": { "method": "GET", "url": "{{baseUrl}}/documents/{{documentId}}/content" }
+        },
+        {
+          "name": "POST Open document inline",
+          "request": {
+            "method": "POST",
+            "auth": { "type": "noauth" },
+            "header": [{ "key": "Content-Type", "value": "application/x-www-form-urlencoded" }],
+            "body": { "mode": "urlencoded", "urlencoded": [{ "key": "token", "value": "{{token}}", "type": "text" }] },
+            "url": "{{baseUrl}}/documents/{{documentId}}/open"
+          }
+        },
+        {
+          "name": "POST Upload document to record",
+          "request": {
+            "method": "POST",
+            "body": {
+              "mode": "formdata",
+              "formdata": [
+                { "key": "file", "type": "file", "src": "", "description": "Select a local PDF, DOCX, XLSX, PNG or JPG file" },
+                { "key": "name", "value": "Postman uploaded document", "type": "text" },
+                { "key": "documentType", "value": "{{documentType}}", "type": "text" }
+              ]
+            },
+            "url": "{{baseUrl}}/records/{{recordId}}/documents"
+          },
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": ["if (pm.response.code === 201) { pm.collectionVariables.set('documentId', pm.response.json().objectId); }"] } }]
+        }
+      ]
+    },
+    {
+      "name": "Relations",
+      "item": [
+        {
+          "name": "GET Relations",
+          "request": { "method": "GET", "url": "{{baseUrl}}/relations" }
+        },
+        {
+          "name": "POST Create relation",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\"sourceId\":\"{{caseId}}\",\"targetId\":\"{{recordId}}\",\"relationType\":\"related\"}", "options": { "raw": { "language": "json" } } },
+            "url": "{{baseUrl}}/relations"
+          },
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": ["if (pm.response.code === 201) { pm.collectionVariables.set('relationId', pm.response.json().id); }"] } }]
+        },
+        {
+          "name": "PUT Update relation",
+          "request": {
+            "method": "PUT",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\"sourceId\":\"{{caseId}}\",\"targetId\":\"{{recordId}}\",\"relationType\":\"related\"}", "options": { "raw": { "language": "json" } } },
+            "url": "{{baseUrl}}/relations/{{relationId}}"
+          }
+        },
+        {
+          "name": "DELETE Relation",
+          "request": { "method": "DELETE", "url": "{{baseUrl}}/relations/{{relationId}}" }
+        }
+      ]
+    },
+    {
+      "name": "Value lists",
+      "item": [
+        {
+          "name": "GET Value list entries",
+          "request": { "method": "GET", "url": "{{baseUrl}}/value-lists" }
+        },
+        {
+          "name": "GET Value list bindings",
+          "request": { "method": "GET", "url": "{{baseUrl}}/value-list-bindings" }
+        },
+        {
+          "name": "GET Attribute definitions",
+          "request": { "method": "GET", "url": "{{baseUrl}}/attribute-definitions" }
+        },
+        {
+          "name": "GET Value list definitions",
+          "request": { "method": "GET", "url": "{{baseUrl}}/value-list-definitions" }
+        },
+        {
+          "name": "POST Create value list",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\"listName\":\"postmanExample_{{$timestamp}}\",\"listDescription\":\"Example list created from Postman\"}", "options": { "raw": { "language": "json" } } },
+            "url": "{{baseUrl}}/value-list-definitions"
+          },
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": ["if (pm.response.code === 201) { pm.collectionVariables.set('valueListId', pm.response.json().objectId); }"] } }]
+        },
+        {
+          "name": "PUT Update value list description",
+          "request": {
+            "method": "PUT",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\"listDescription\":\"Updated Postman example list\"}", "options": { "raw": { "language": "json" } } },
+            "url": "{{baseUrl}}/value-list-definitions/{{valueListId}}"
+          }
+        },
+        {
+          "name": "POST Add value to list",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\"code\":\"PM{{$timestamp}}\",\"value\":\"Postman example {{$timestamp}}\"}", "options": { "raw": { "language": "json" } } },
+            "url": "{{baseUrl}}/value-list-definitions/{{valueListId}}/values"
+          }
+        }
+      ]
+    },
+    {
+      "name": "Timetables",
+      "item": [
+        {
+          "name": "GET Timetables",
+          "request": { "method": "GET", "url": "{{baseUrl}}/timetables" }
+        },
+        {
+          "name": "POST Create timetable",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\"object_name\":\"Postman example timetable\",\"description\":\"Created from Postman\",\"owner\":\"{{username}}\",\"fromDate\":\"2026-01-01\",\"toDate\":\"\",\"isSubtemplate\":false,\"dataSteward\":\"{{dataSteward}}\",\"dataResponsible\":\"{{fullName}}\"}", "options": { "raw": { "language": "json" } } },
+            "url": "{{baseUrl}}/timetables"
+          },
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": ["if (pm.response.code === 201) { pm.collectionVariables.set('timetableId', pm.response.json().objectId); }"] } }]
+        },
+        {
+          "name": "PUT Update timetable",
+          "request": {
+            "method": "PUT",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\"object_name\":\"Postman example timetable\",\"description\":\"Updated from Postman\",\"owner\":\"{{username}}\",\"fromDate\":\"2026-01-01\",\"toDate\":\"\",\"isSubtemplate\":false,\"dataSteward\":\"{{dataSteward}}\",\"dataResponsible\":\"{{fullName}}\"}", "options": { "raw": { "language": "json" } } },
+            "url": "{{baseUrl}}/timetables/{{timetableId}}"
+          }
+        },
+        {
+          "name": "GET Timetable activities",
+          "request": { "method": "GET", "url": "{{baseUrl}}/timetables/{{timetableId}}/entries" }
+        },
+        {
+          "name": "POST Create timetable activity",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\"objectName\":\"Postman example {{$timestamp}}\",\"description\":\"Created from Postman\",\"owner\":\"{{username}}\",\"fromDate\":\"2026-01-01\",\"toDate\":\"\",\"externalId\":\"\",\"sortOrder\":1,\"isExternallyControlled\":false,\"direction\":\"\",\"numberOfDays\":1,\"level\":null,\"roleCode\":\"{{roleCode}}\",\"externalCategory\":\"{{externalCategory}}\",\"subtemplateAnchor\":\"\",\"timeTableActivityKeyCode\":\"{{activityKeyCode}}\",\"timetableActivityTypeCode\":\"{{activityTypeCode}}\"}", "options": { "raw": { "language": "json" } } },
+            "url": "{{baseUrl}}/timetables/{{timetableId}}/entries"
+          },
+          "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": ["if (pm.response.code === 201) { pm.collectionVariables.set('activityId', pm.response.json().objectId); }"] } }]
+        },
+        {
+          "name": "PUT Update timetable activity",
+          "request": {
+            "method": "PUT",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\"objectName\":\"Updated Postman activity\",\"description\":\"Updated from Postman\",\"owner\":\"{{username}}\",\"fromDate\":\"2026-01-01\",\"toDate\":\"\",\"externalId\":\"\",\"sortOrder\":2,\"isExternallyControlled\":false,\"direction\":\"\",\"numberOfDays\":1,\"level\":null,\"roleCode\":\"{{roleCode}}\",\"externalCategory\":\"{{externalCategory}}\",\"subtemplateAnchor\":\"\",\"timeTableActivityKeyCode\":\"{{activityKeyCode}}\",\"timetableActivityTypeCode\":\"{{activityTypeCode}}\"}", "options": { "raw": { "language": "json" } } },
+            "url": "{{baseUrl}}/timetables/{{timetableId}}/entries/{{activityId}}"
+          }
+        },
+        {
+          "name": "GET Timetable stewards",
+          "request": { "method": "GET", "url": "{{baseUrl}}/timetable-stewards" }
+        }
+      ]
+    },
+    {
+      "name": "Search",
+      "item": [
+        {
+          "name": "GET Search",
+          "request": { "method": "GET", "url": "{{baseUrl}}/search?q={{searchQuery}}" }
+        }
+      ]
+    }
+  ]
+}

@@ -1,31 +1,26 @@
 const { rolePermissions } = require('./roles');
 
-async function getValueListBindings(connection) {
+async function getAttributeDefinitions(connection) {
   const [rows] = await connection.execute(
-    `SELECT TABLE_NAME, COLUMN_NAME, COLUMN_DEFAULT FROM information_schema.COLUMNS
-     WHERE TABLE_SCHEMA = DATABASE() AND (
-       (TABLE_NAME = 'base_case' AND COLUMN_NAME IN ('classification_ValueList', 'extraclass_ValueList'))
-       OR (TABLE_NAME = 'case_extraclass' AND COLUMN_NAME = 'value_ValueList')
-       OR (TABLE_NAME = 'base_record' AND COLUMN_NAME = 'recordType_ValueList')
-       OR (TABLE_NAME = 'base_document' AND COLUMN_NAME = 'documentType_ValueList')
-     )`,
+    `SELECT objectType, attributeName, label, dataType, storageTable, storageColumn, valueListName,
+       isMultiValue, isRequired, minLength, maxLength, minimumValue, maximumValue,
+       validationPattern, validationMessage, helpText
+     FROM cassis_attribute_definitions ORDER BY objectType, attributeName`,
   );
-  function reference(table, column) {
-    const row = rows.find((item) => item.TABLE_NAME === table && item.COLUMN_NAME === column);
-    if (!row || typeof row.COLUMN_DEFAULT !== 'string' || !row.COLUMN_DEFAULT) {
-      throw new Error(`Missing value-list reference for ${table}.${column}; run the value-list reference migration`);
-    }
-    return row.COLUMN_DEFAULT;
+  return rows.map((row) => ({ ...row, isMultiValue: Boolean(row.isMultiValue), isRequired: Boolean(row.isRequired) }));
+}
+
+function valueListBindings(attributeDefinitions) {
+  const bindings = {};
+  for (const definition of attributeDefinitions) {
+    if (definition.dataType !== 'valueList' || !definition.valueListName) continue;
+    (bindings[definition.objectType] ||= {})[definition.attributeName] = definition.valueListName;
   }
-  const classification = reference('base_case', 'classification_ValueList');
-  const extraclass = reference('base_case', 'extraclass_ValueList');
-  const extraValue = reference('case_extraclass', 'value_ValueList');
-  if (extraclass !== extraValue) throw new Error('Extraclass value-list references do not match');
-  return {
-    base_case: { classification, extraclass },
-    base_record: { recordType: reference('base_record', 'recordType_ValueList') },
-    base_document: { documentType: reference('base_document', 'documentType_ValueList') },
-  };
+  return bindings;
+}
+
+async function getValueListBindings(connection) {
+  return valueListBindings(await getAttributeDefinitions(connection));
 }
 
 async function validateValueLists(connection, data, bindings) {
@@ -53,31 +48,28 @@ async function validateValueLists(connection, data, bindings) {
   }
 }
 
-function valueListConstraints(listName, bindings) {
-  const fields = [
-    { listName: bindings.base_case.classification, field: 'base_case.classification', max: 8 },
-    { listName: bindings.base_case.extraclass, field: 'base_case.extraclass', max: 50 },
-    { listName: bindings.base_record.recordType, field: 'base_record.recordType', max: 100 },
-    { listName: bindings.base_document.documentType, field: 'base_document.documentType', max: 100 },
-  ].filter((entry) => entry.listName === listName);
+function valueListConstraints(listName, attributeDefinitions) {
+  const fields = attributeDefinitions.filter((definition) => definition.dataType === 'valueList'
+    && definition.valueListName === listName);
   return {
-    boundFields: fields.map((entry) => entry.field),
-    maxValueLength: Math.min(255, ...fields.map((entry) => entry.max)),
+    boundFields: fields.map((definition) => `${definition.objectType}.${definition.attributeName}`),
+    maxValueLength: Math.min(255, ...fields.map((definition) => definition.maxLength ?? 255)),
   };
 }
 
-function valueListElement(objectId, value, listName) {
+function valueListElement(objectId, code, value, listName) {
   return {
     objectId,
+    code,
     value,
     supported: listName !== 'userRole' || Object.hasOwn(rolePermissions, value),
   };
 }
 
 async function listValueListDefinitions(connection) {
-  const bindings = await getValueListBindings(connection);
+  const definitions = await getAttributeDefinitions(connection);
   const [rows] = await connection.execute(
-    `SELECT l.objectId, l.listName, l.listDescription, e.objectId AS elementId, e.value
+    `SELECT l.objectId, l.listName, l.listDescription, e.objectId AS elementId, e.code, e.value
      FROM cassis_valuelists l LEFT JOIN cassis_valuelistelements e ON e.listId = l.objectId`,
   );
   const lists = new Map();
@@ -85,15 +77,15 @@ async function listValueListDefinitions(connection) {
     if (!lists.has(row.objectId)) {
       lists.set(row.objectId, {
         objectId: row.objectId, listName: row.listName, listDescription: row.listDescription,
-        ...valueListConstraints(row.listName, bindings), values: [],
+        ...valueListConstraints(row.listName, definitions), values: [],
       });
     }
-    if (row.elementId !== null) lists.get(row.objectId).values.push(valueListElement(row.elementId, row.value, row.listName));
+    if (row.elementId !== null) lists.get(row.objectId).values.push(valueListElement(row.elementId, row.code, row.value, row.listName));
   }
   const result = [...lists.values()];
   for (const list of result) list.values.sort((a, b) => a.value.localeCompare(b.value, 'sv'));
   return result.sort((a, b) => a.listName.localeCompare(b.listName, 'sv'));
 }
 
-module.exports = { getValueListBindings, validateValueLists, valueListConstraints, valueListElement, listValueListDefinitions };
+module.exports = { getAttributeDefinitions, getValueListBindings, validateValueLists, valueListConstraints, valueListElement, listValueListDefinitions };
 

@@ -47,7 +47,7 @@ test('authenticated CRUD, search, relations and cascading deletion', async () =>
       await insertAudit(connection, listId, 'cassis_valuelist');
       await insertAudit(connection, elementId, 'cassis_valuelistelement');
       await connection.execute('INSERT INTO cassis_valuelists (objectId, listName) VALUES (?, ?)', [listId, `${field}_ValueList`]);
-      await connection.execute('INSERT INTO cassis_valuelistelements (objectId, listId, value) VALUES (?, ?, ?)', [elementId, listId, 'A']);
+      await connection.execute('INSERT INTO cassis_valuelistelements (objectId, listId, code, value) VALUES (?, ?, ?, ?)', [elementId, listId, 'A', 'A']);
       await validateValueLists(connection, { [field]: 'A' }, { [field]: `${field}_ValueList` });
       await assert.rejects(validateValueLists(connection, { [field]: 'B' }, { [field]: `${field}_ValueList` }), (error) => error.status === 400);
     } finally {
@@ -77,9 +77,107 @@ test('authenticated CRUD, search, relations and cascading deletion', async () =>
     const login = await request('/auth/login', 'POST', { username, password });
     assert.equal(login.status, 200);
     token = login.body.token;
+    await pool.execute('UPDATE cassis_users SET fullName = ? WHERE id = ?', [username, userId]);
+    const presentations = await request('/attribute-presentations?objectType=cassis_timetableentry_templates&viewKey=timetableActivities');
+    assert.equal(presentations.status, 200);
+    assert.equal(presentations.body.length, 18);
+    assert.ok(presentations.body.every((item) => item.objectType === 'cassis_timetableentry_templates'
+      && item.viewKey === 'timetableActivities' && typeof item.isVisible === 'boolean'));
+    assert.deepEqual(presentations.body.map((item) => item.displayOrder),
+      [...presentations.body].map((item) => item.displayOrder).sort((left, right) => left - right));
+    const timetableData = { object_name: 'Tidtabell', description: 'Test', owner: username, fromDate: '2026-01-01', toDate: '2026-12-31', isSubtemplate: true, dataSteward: username, dataResponsible: 'Ansvarig' };
+    assert.ok((await request('/timetable-stewards')).body.includes(username));
+    assert.equal((await request('/timetables', 'POST', { ...timetableData, isSubtemplate: 1 })).status, 400);
+    assert.equal((await request('/timetables', 'POST', { ...timetableData, dataSteward: 'Inte administratör' })).status, 400);
+    assert.equal((await request('/timetables', 'POST', { ...timetableData, dataResponsible: 'a'.repeat(46) })).status, 400);
+    assert.equal((await request('/timetables', 'POST', { ...timetableData, fromDate: '2026-02-30' })).status, 400);
+    assert.equal((await request('/timetables', 'POST', { ...timetableData, toDate: '2026-02-30' })).status, 400);
+    assert.equal((await request('/timetables', 'POST', { ...timetableData, toDate: '2025-12-31' })).status, 400);
+    const timetable = await request('/timetables', 'POST', timetableData);
+    assert.equal(timetable.status, 201);
+    objectIds.push(timetable.body.objectId);
+    assert.deepEqual(timetable.body, { objectId: timetable.body.objectId, ...timetableData });
+    assert.ok((await request('/timetables')).body.some((item) => item.objectId === timetable.body.objectId));
+    assert.equal((await request('/timetables')).body.find((item) => item.objectId === timetable.body.objectId).isSubtemplate, true);
+    const regularTimetable = await request('/timetables', 'POST', { ...timetableData, isSubtemplate: false });
+    assert.equal(regularTimetable.status, 201);
+    objectIds.push(regularTimetable.body.objectId);
+    assert.equal((await request('/timetables')).body.find((item) => item.objectId === regularTimetable.body.objectId).isSubtemplate, false);
+    for (const toDate of [null, '', undefined]) {
+      const openEnded = await request('/timetables', 'POST', { ...timetableData, toDate });
+      assert.equal(openEnded.status, 201);
+      objectIds.push(openEnded.body.objectId);
+      assert.equal(openEnded.body.toDate, null);
+      const [[saved]] = await pool.execute('SELECT toDate FROM cassis_timetables WHERE objectId = ?', [openEnded.body.objectId]);
+      assert.equal(saved.toDate, null);
+      assert.equal((await request('/timetables')).body.find((item) => item.objectId === openEnded.body.objectId).toDate, null);
+    }
+    const [[timetableObject]] = await pool.execute('SELECT objectType, createdBy FROM cassis_objects WHERE objectId = ?', [timetable.body.objectId]);
+    assert.equal(timetableObject.objectType, 'cassis_timetables');
+    assert.equal(timetableObject.createdBy, username);
+    const updatedTimetable = await request(`/timetables/${timetable.body.objectId}`, 'PUT', { ...timetableData, object_name: 'Ändrad tidtabell', isSubtemplate: false, toDate: null });
+    assert.equal(updatedTimetable.status, 200);
+    assert.equal(updatedTimetable.body.object_name, 'Ändrad tidtabell');
+    assert.equal(updatedTimetable.body.isSubtemplate, false);
+    assert.equal(updatedTimetable.body.toDate, null);
+    assert.equal((await request('/timetables')).body.find((item) => item.objectId === timetable.body.objectId).object_name, 'Ändrad tidtabell');
+    const subtemplate = await request('/timetables', 'POST', { ...timetableData, object_name: 'Delmall' });
+    assert.equal(subtemplate.status, 201);
+    objectIds.push(subtemplate.body.objectId);
+    const activityCodes = {};
+    for (const [field, listName] of [['roleCode', 'swedenRole'], ['timeTableActivityKeyCode', 'timeTableActivity'], ['timetableActivityTypeCode', 'timeTableActivityType']]) {
+      const [[list]] = await pool.execute('SELECT objectId FROM cassis_valuelists WHERE BINARY listName = BINARY ?', [listName]);
+      const elementId = randomUUID();
+      const code = `test_${randomBytes(8).toString('hex')}`;
+      await pool.execute('INSERT INTO cassis_objects VALUES (?, ?, UTC_TIMESTAMP(3), ?, UTC_TIMESTAMP(3), ?)', [elementId, 'cassis_valuelistelement', username, username]);
+      valueElementIds.push(elementId);
+      await pool.execute('INSERT INTO cassis_valuelistelements (objectId, listId, code, value) VALUES (?, ?, ?, ?)', [elementId, list.objectId, code, code]);
+      activityCodes[field] = code;
+    }
+    const [[externalCategoryList]] = await pool.execute('SELECT objectId FROM cassis_valuelists WHERE BINARY listName = BINARY ?', ['externalCategory']);
+    const externalCategoryId = randomUUID();
+    valueElementIds.push(externalCategoryId);
+    await pool.execute('INSERT INTO cassis_objects VALUES (?, ?, UTC_TIMESTAMP(3), ?, UTC_TIMESTAMP(3), ?)', [externalCategoryId, 'cassis_valuelistelement', username, username]);
+    await pool.execute('INSERT INTO cassis_valuelistelements (objectId, listId, code, value) VALUES (?, ?, ?, ?)', [externalCategoryId, externalCategoryList.objectId, `test_${randomBytes(8).toString('hex')}`, 'Extern kategori test']);
+    const activityData = {
+      objectName: 'Aktivitet', description: 'Beskrivning', owner: username, fromDate: '2026-01-01', toDate: null,
+      externalId: '', sortOrder: 1, isExternallyControlled: true, direction: null, numberOfDays: 3, level: null,
+      ...activityCodes, roleCode: '', externalCategory: 'Extern kategori test', subtemplateAnchor: subtemplate.body.objectId,
+    };
+    const entriesPath = `/timetables/${timetable.body.objectId}/entries`;
+    assert.equal((await request(entriesPath, 'POST', { ...activityData, roleCode: 'saknas' })).status, 400);
+    assert.equal((await request(entriesPath, 'POST', { ...activityData, externalCategory: 'saknas' })).status, 400);
+    assert.equal((await request(entriesPath, 'POST', { ...activityData, subtemplateAnchor: regularTimetable.body.objectId })).status, 400);
+    assert.equal((await request(entriesPath, 'POST', { ...activityData, isExternallyControlled: 1 })).status, 400);
+    const activity = await request(entriesPath, 'POST', activityData);
+    assert.equal(activity.status, 201);
+    objectIds.push(activity.body.objectId);
+    assert.equal(activity.body.timetableId, timetable.body.objectId);
+    assert.equal(activity.body.timeTableName, 'Ändrad tidtabell');
+    assert.equal(activity.body.isExternallyControlled, true);
+    assert.equal(activity.body.roleCode, '');
+    assert.equal(activity.body.externalCategory, 'Extern kategori test');
+    assert.equal((await request(`/timetables/${subtemplate.body.objectId}/entries/${activity.body.objectId}`, 'PUT', activityData)).status, 404);
+    assert.equal((await request(`${entriesPath}/${activity.body.objectId}`, 'PUT', { ...activityData, externalCategory: 'saknas' })).status, 400);
+    const updatedActivity = await request(`${entriesPath}/${activity.body.objectId}`, 'PUT', { ...activityData, objectName: 'Ändrad aktivitet', sortOrder: 2 });
+    assert.equal(updatedActivity.status, 200);
+    assert.equal(updatedActivity.body.objectName, 'Ändrad aktivitet');
+    assert.equal(updatedActivity.body.timetableId, timetable.body.objectId);
+    assert.equal((await request(entriesPath)).body.length, 1);
+    assert.equal((await request(`/timetables/${subtemplate.body.objectId}/entries`)).body.length, 0);
+    assert.equal((await request(`/timetables/${timetable.body.objectId}`, 'PUT', { ...timetableData, object_name: 'Nytt namn' })).status, 200);
+    const listedActivity = (await request(entriesPath)).body[0];
+    assert.equal(listedActivity.timetableId, timetable.body.objectId);
+    assert.equal(listedActivity.timeTableName, 'Nytt namn');
+    assert.equal(listedActivity.toDate, null);
+    assert.equal(listedActivity.level, null);
+    assert.equal((await request(`/timetables/${timetable.body.objectId}`, 'DELETE')).status, 409);
+    const deletedTimetableId = regularTimetable.body.objectId;
+    assert.equal((await request(`/timetables/${deletedTimetableId}`, 'DELETE')).status, 204);
+    assert.equal((await request('/timetables')).body.some((item) => item.objectId === deletedTimetableId), false);
     const listResponse = await request('/value-lists');
     const [listRows] = await pool.query(
-      'SELECT l.listName, e.value FROM cassis_valuelists l JOIN cassis_valuelistelements e ON e.listId = l.objectId',
+      'SELECT l.listName, e.code, e.value FROM cassis_valuelists l JOIN cassis_valuelistelements e ON e.listId = l.objectId',
     );
     const sortLists = (rows) => rows.sort((a, b) => a.listName.localeCompare(b.listName) || a.value.localeCompare(b.value, 'sv'));
     assert.deepEqual(listResponse.body, sortLists(listRows));
@@ -87,6 +185,23 @@ test('authenticated CRUD, search, relations and cascading deletion', async () =>
       base_case: { classification: 'classification', extraclass: 'extraClass' },
       base_record: { recordType: 'recordType' },
       base_document: { documentType: 'documentType' },
+      cassis_field_templates: { roleCode: 'fieldRole', processStep: 'processStep' },
+      base_field: { fieldRoleCode: 'fieldRole' },
+      cassis_timetableentry_templates: {
+        roleCode: 'swedenRole', externalCategory: 'externalCategory', timeTableActivityKeyCode: 'timeTableActivity',
+        timetableActivityTypeCode: 'timeTableActivityType',
+      },
+      base_timetableentry: {
+        roleCode: 'swedenRole', timeTableActivityKeyCode: 'timeTableActivity',
+        timetableActivityTypeCode: 'timeTableActivityType',
+      },
+      cassis_caseprofile_templates: {
+        subtype1Code: 'subtype1', classCode: 'classification', securityClassCode: 'securityClass',
+      },
+      base_caseprofile: {
+        subtype1Code: 'subtype1', classCode: 'classification', securityClassCode: 'securityClass',
+      },
+      base_activity: { fieldRole: 'fieldRole' },
     });
     const [invalidAudits] = await pool.query(
       `SELECT l.objectId FROM cassis_valuelists l LEFT JOIN cassis_objects o ON o.objectId = l.objectId
@@ -108,12 +223,17 @@ test('authenticated CRUD, search, relations and cascading deletion', async () =>
     assert.equal((await request('/value-list-definitions')).body.some((item) =>
       item.objectId === createdList.body.objectId && item.values.length === 0), true);
     assert.equal((await request('/value-list-definitions', 'POST', { listName, listDescription: '' })).status, 409);
-    const element = await request(`/value-list-definitions/${createdList.body.objectId}/values`, 'POST', { value: 'Övrigt' });
+    const element = await request(`/value-list-definitions/${createdList.body.objectId}/values`, 'POST', { code: 'OVR', value: 'Övrigt' });
     assert.equal(element.status, 201);
+    assert.equal(element.body.code, 'OVR');
+    assert.equal(element.body.value, 'Övrigt');
     valueElementIds.push(element.body.objectId);
     assert.equal(element.body.supported, true);
-    assert.equal((await request(`/value-list-definitions/${createdList.body.objectId}/values`, 'POST', { value: 'Övrigt' })).status, 409);
-    assert.equal((await request(`/value-list-definitions/${createdList.body.objectId}/values`, 'POST', { value: '  ' })).status, 400);
+    assert.equal((await request(`/value-list-definitions/${createdList.body.objectId}/values`, 'POST', { code: 'DIFF', value: 'Övrigt' })).status, 409);
+    assert.equal((await request(`/value-list-definitions/${createdList.body.objectId}/values`, 'POST', { code: 'CODE', value: '  ' })).status, 400);
+    assert.equal((await request(`/value-list-definitions/${createdList.body.objectId}/values`, 'POST', { value: 'No code' })).status, 400);
+    assert.equal((await request(`/value-list-definitions/${createdList.body.objectId}/values`, 'POST', { code: '  ', value: 'No code' })).status, 400);
+    assert.equal((await request(`/value-list-definitions/${createdList.body.objectId}/values`, 'POST', { code: 'x'.repeat(129), value: 'Too long code' })).status, 400);
     assert.equal((await request(`/value-list-definitions/${createdList.body.objectId}`, 'PUT',
       { listName: 'changed', listDescription: 'Nytt' })).status, 400);
     assert.equal((await request(`/value-list-definitions/${createdList.body.objectId}`, 'PUT',
@@ -126,21 +246,31 @@ test('authenticated CRUD, search, relations and cascading deletion', async () =>
       [createdList.body.objectId, element.body.objectId]);
     assert.equal(audits.length, 2);
     assert.ok(audits.every((item) => item.createdBy === username && item.lastUpdatedBy === username));
+    assert.equal((await request(`/value-list-definitions/${createdList.body.objectId}`, 'DELETE')).status, 204);
+    assert.equal((await request('/value-list-definitions')).body.some((item) => item.objectId === createdList.body.objectId), false);
     const definitions = (await request('/value-list-definitions')).body;
     const classification = definitions.find((item) => item.listName === 'classification');
     assert.equal(classification.maxValueLength, 8);
+    assert.equal((await request(`/value-list-definitions/${classification.objectId}`, 'DELETE')).status, 409);
     assert.equal((await request(`/value-list-definitions/${classification.objectId}/values`, 'POST', { value: 'x'.repeat(9) })).status, 400);
-    const rolesList = definitions.find((item) => item.listName === 'userRole');
     const unsupportedRole = `role_${randomBytes(8).toString('hex')}`;
-    const roleValue = await request(`/value-list-definitions/${rolesList.objectId}/values`, 'POST', { value: unsupportedRole });
+    const roleValue = await request('/roles', 'POST', { objectName: unsupportedRole, description: '', administratorId: userId });
     assert.equal(roleValue.status, 201);
-    valueElementIds.push(roleValue.body.objectId);
     assert.equal(roleValue.body.supported, false);
     assert.equal((await request('/users', 'POST', { username: `${username}_unsupported`, password, roles: [unsupportedRole] })).status, 400);
 
     for (const invalidRoles of [[], ['not-a-role'], ['admin', 'admin']]) {
       assert.equal((await request('/users', 'POST', { username: `${username}_invalid`, password, roles: invalidRoles })).status, 400);
     }
+    assert.equal((await request('/users', 'POST', {
+      username: `${username}_missing_name`, password, roles: ['Handläggare'],
+    })).status, 400);
+    assert.equal((await request('/users', 'POST', {
+      username: `${username}_blank_name`, fullName: '   ', password, roles: ['Handläggare'],
+    })).status, 400);
+    assert.equal((await request('/users', 'POST', {
+      username: `${username}_long_name`, fullName: 'x'.repeat(46), password, roles: ['Handläggare'],
+    })).status, 400);
     const adminToken = token;
     let handlerToken;
     const checks = [
@@ -153,20 +283,36 @@ test('authenticated CRUD, search, relations and cascading deletion', async () =>
       ['relation:manage', '/relations', 'POST', {}],
       ['user:create', '/users', 'POST', {}],
       ['value-list:manage', '/value-list-definitions', 'POST', {}],
+      ['group:manage', '/groups', 'POST', {}],
+      ['field-template:manage', '/field-templates', 'POST', {}],
+      ['timetable:manage', '/timetables', 'POST', {}],
+      ['timetable:manage', `/timetables/${randomUUID()}`, 'PUT', {}],
     ];
-    for (const [index, assigned] of [['Koordinator'], ['Handläggare'], ['Beslutsfattare'], ['Handläggare', 'Koordinator']].entries()) {
+    for (const [index, assigned] of [['Koordinator'], ['Handläggare'], ['Beslutsfattare'], ['Läsbehörig'], ['Handläggare', 'Koordinator'], ['API']].entries()) {
       const newUsername = `${username}_${index}`;
-      const newUser = await request('/users', 'POST', { username: newUsername, password, roles: assigned });
+      const newUser = await request('/users', 'POST', { username: newUsername, fullName: newUsername, password, roles: assigned });
       assert.equal(newUser.status, 201);
       extraUserIds.push(newUser.body.id);
+      const roleObjects = (await request('/roles')).body;
+      for (const roleName of assigned) {
+        const roleObject = roleObjects.find((role) => role.objectName === roleName);
+        assert.ok(roleObject);
+        assert.equal((await request(`/roles/${roleObject.objectId}/members`, 'POST', { userId: newUser.body.id })).status, 201);
+      }
       token = '';
       const roleLogin = await request('/auth/login', 'POST', { username: newUsername, password });
       assert.equal(roleLogin.status, 200);
       token = roleLogin.body.token;
       if (assigned.length === 1 && assigned[0] === 'Handläggare') handlerToken = token;
       const expected = [...new Set(assigned.flatMap((role) => rolePermissions[role]))];
-      assert.deepEqual(new Set((await request('/me')).body.permissions), new Set(expected));
+      const currentUser = (await request('/me')).body;
+      assert.deepEqual(new Set(currentUser.permissions), new Set(expected));
+      if (assigned.includes('API')) assert.deepEqual(currentUser.webPermissions, ['read']);
       assert.equal((await request('/cases')).status, 200);
+      const timetableStatus = expected.includes('timetable:manage') ? 200 : 403;
+      assert.equal((await request('/timetables')).status, timetableStatus);
+      assert.equal((await request('/timetable-stewards')).status, timetableStatus);
+      assert.equal((await request(entriesPath)).status, timetableStatus);
       for (const [permission, path, method, body] of checks) {
         const result = await request(path, method, body);
         assert.equal(result.status, expected.includes(permission) ? (method === 'DELETE' ? 404 : 400) : 403,
@@ -175,9 +321,14 @@ test('authenticated CRUD, search, relations and cascading deletion', async () =>
       token = adminToken;
     }
     const managedName = `${username}_managed`;
-    const managed = await request('/users', 'POST', { username: managedName, password, roles: ['Handläggare'] });
+    const managed = await request('/users', 'POST', { username: managedName, fullName: 'Managed Person', password, roles: ['Handläggare'] });
     assert.equal(managed.status, 201);
+    assert.equal(managed.body.fullName, 'Managed Person');
     extraUserIds.push(managed.body.id);
+    const roleObjectsForManaged = (await request('/roles')).body;
+    const handlerRole = roleObjectsForManaged.find((role) => role.objectName === 'Handläggare');
+    assert.ok(handlerRole);
+    assert.equal((await request(`/roles/${handlerRole.objectId}/members`, 'POST', { userId: managed.body.id })).status, 201);
     const users = await request('/users');
     assert.equal(users.status, 200);
     assert.deepEqual(users.body.find((item) => item.id === managed.body.id), managed.body);
@@ -188,7 +339,10 @@ test('authenticated CRUD, search, relations and cascading deletion', async () =>
       username: managedName, roles: [],
     })).status, 400);
     assert.equal((await request(`/users/${managed.body.id}`, 'PUT', {
-      username, roles: ['Handläggare'],
+      username: managedName, fullName: ' ', roles: ['Handläggare'],
+    })).status, 400);
+    assert.equal((await request(`/users/${managed.body.id}`, 'PUT', {
+      username, fullName: 'Managed Person', roles: ['Handläggare'],
     })).status, 409);
     token = handlerToken;
     assert.equal((await request('/value-list-definitions')).status, 403);
@@ -204,18 +358,26 @@ test('authenticated CRUD, search, relations and cascading deletion', async () =>
     const managedLogin = await request('/auth/login', 'POST', { username: managedName, password });
     assert.equal(managedLogin.status, 200);
     token = adminToken;
-    assert.equal((await request(`/users/${managed.body.id}`, 'PUT', {
-      username: managedName, roles: ['Koordinator'],
-    })).status, 200);
+    assert.equal((await request(`/users/${managed.body.id}`, 'PUT', { username: managedName, fullName: 'Managed Person' })).status, 200);
+    const roleObjectsForUpdate = (await request('/roles')).body;
+    const handlerForUpdate = roleObjectsForUpdate.find((role) => role.objectName === 'Handläggare');
+    const coordinatorForUpdate = roleObjectsForUpdate.find((role) => role.objectName === 'Koordinator');
+    await request(`/roles/${handlerForUpdate.objectId}/members/${managed.body.id}`, 'DELETE');
+    await request(`/roles/${coordinatorForUpdate.objectId}/members`, 'POST', { userId: managed.body.id });
+    const roleUpdate = await request(`/users/${managed.body.id}`, 'PUT', {
+      username: managedName, fullName: 'Managed Person',
+    });
+    assert.equal(roleUpdate.status, 200);
+    assert.equal(roleUpdate.body.fullName, 'Managed Person');
     token = managedLogin.body.token;
     assert.ok((await request('/me')).body.permissions.includes('case:create'));
     token = adminToken;
     const replacementPassword = randomBytes(16).toString('hex');
     const renamed = `${managedName}_new`;
     const updatedUser = await request(`/users/${managed.body.id}`, 'PUT', {
-      username: renamed, password: replacementPassword, roles: ['Koordinator', 'Handläggare'],
+      username: renamed, fullName: 'Renamed Person', password: replacementPassword, roles: ['Koordinator', 'Handläggare'],
     });
-    assert.deepEqual(updatedUser.body, { id: managed.body.id, username: renamed, roles: ['Koordinator', 'Handläggare'] });
+    assert.deepEqual(updatedUser.body, { id: managed.body.id, username: renamed, fullName: 'Renamed Person', roles: ['Koordinator', 'Handläggare'] });
     token = managedLogin.body.token;
     assert.equal((await request('/me')).status, 401);
     token = '';
@@ -230,8 +392,8 @@ test('authenticated CRUD, search, relations and cascading deletion', async () =>
     token = adminToken;
     const noRoleId = randomUUID();
     extraUserIds.push(noRoleId);
-    await pool.execute('INSERT INTO cassis_users (id, username, password_hash) VALUES (?, ?, ?)',
-      [noRoleId, `${username}_no_role`, await hashPassword(password)]);
+    await pool.execute('INSERT INTO cassis_users (id, username, fullName, password_hash) VALUES (?, ?, ?, ?)',
+      [noRoleId, `${username}_no_role`, '', await hashPassword(password)]);
     token = '';
     assert.equal((await request('/auth/login', 'POST', { username: `${username}_no_role`, password })).status, 403);
     token = adminToken;
@@ -242,15 +404,17 @@ test('authenticated CRUD, search, relations and cascading deletion', async () =>
     const caseId = created.body.objectId;
     objectIds.push(caseId);
     assert.deepEqual(created.body.extraclass, ['first', 'second']);
-    assert.equal(created.body.classification_ValueList, 'classification');
-    assert.equal(created.body.extraclass_ValueList, 'extraClass');
-    const [extraReferences] = await pool.execute(
-      'SELECT value_ValueList FROM case_extraclass WHERE caseId = ? ORDER BY position', [caseId],
-    );
-    assert.deepEqual(extraReferences.map((row) => row.value_ValueList), ['extraClass', 'extraClass']);
-    await assert.rejects(pool.execute(
-      'UPDATE base_case SET classification_ValueList = ? WHERE objectId = ?', ['other', caseId],
-    ));
+    const attributeMetadata = await request('/attribute-definitions');
+    assert.equal(attributeMetadata.status, 200);
+    assert.equal(attributeMetadata.body.find((item) => item.objectType === 'base_case'
+      && item.attributeName === 'classification').valueListName, 'classification');
+    assert.deepEqual(attributeMetadata.body.find((item) => item.objectType === 'base_case'
+      && item.attributeName === 'extraclass'), {
+      objectType: 'base_case', attributeName: 'extraclass', label: 'Extraklass', dataType: 'valueList',
+      storageTable: 'case_extraclass', storageColumn: 'value', valueListName: 'extraClass',
+      isMultiValue: true, isRequired: false, minLength: null, maxLength: 50, minimumValue: null,
+      maximumValue: null, validationPattern: null, validationMessage: null, helpText: null,
+    });
     assert.equal(created.body.createdBy, username);
     assert.equal(created.body.lastUpdatedBy, username);
     assert.equal((await request(`/cases/${caseId}`)).body.objectType, 'base_case');
@@ -290,7 +454,6 @@ test('authenticated CRUD, search, relations and cascading deletion', async () =>
     assert.equal((await request('/records', 'POST', { ...recordData, caseId: randomUUID() })).status, 404);
     const record = await request('/records', 'POST', recordData);
     assert.equal(record.status, 201);
-    assert.equal(record.body.recordType_ValueList, 'recordType');
     const recordId = record.body.objectId;
     objectIds.push(recordId);
     assert.equal((await request(`/records/${recordId}`)).body.caseId, caseId);
